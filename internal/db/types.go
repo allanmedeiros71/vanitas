@@ -56,6 +56,11 @@ func (c Config) String() string {
 		c.Name, c.Driver, c.Host, c.Port, c.User, maskIfSet(c.Password), c.Database, c.SSLMode, c.Path, c.maskedParams(), c.ReadOnly)
 }
 
+// GoString implements fmt.GoStringer so %#v never prints the password.
+func (c Config) GoString() string {
+	return c.String()
+}
+
 // LogValue implements slog.LogValuer so a Config never logs its password.
 func (c Config) LogValue() slog.Value {
 	return slog.StringValue(c.String())
