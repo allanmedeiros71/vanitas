@@ -3,24 +3,41 @@ package acceptance
 
 import (
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/cucumber/godog"
 )
 
-// tagFilter returns the godog tag expression for goos: @unix scenarios assume Unix paths
-// or file modes, so they are excluded on Windows (D-20).
-func tagFilter(goos string) string {
+// tagFilter returns the godog tag expression: @unix scenarios assume Unix paths or file modes,
+// so they are excluded on Windows (D-20); @integration scenarios need Docker and run only
+// under -tags integration.
+func tagFilter(goos string, integration bool) string {
+	var excluded []string
 	if goos == "windows" {
-		return "~@unix"
+		excluded = append(excluded, "~@unix")
 	}
-	return ""
+	if !integration {
+		excluded = append(excluded, "~@integration")
+	}
+	return strings.Join(excluded, " && ")
 }
 
 func TestTagFilter(t *testing.T) {
-	for goos, want := range map[string]string{"windows": "~@unix", "linux": "", "darwin": ""} {
-		if got := tagFilter(goos); got != want {
-			t.Errorf("tagFilter(%q) = %q, want %q", goos, got, want)
+	for _, tc := range []struct {
+		goos        string
+		integration bool
+		want        string
+	}{
+		{"windows", false, "~@unix && ~@integration"},
+		{"windows", true, "~@unix"},
+		{"linux", false, "~@integration"},
+		{"linux", true, ""},
+		{"darwin", false, "~@integration"},
+		{"darwin", true, ""},
+	} {
+		if got := tagFilter(tc.goos, tc.integration); got != tc.want {
+			t.Errorf("tagFilter(%q, %v) = %q, want %q", tc.goos, tc.integration, got, tc.want)
 		}
 	}
 }
@@ -34,7 +51,7 @@ func runFeature(t *testing.T, name string, init func(*godog.ScenarioContext)) {
 			Format:   "pretty",
 			Paths:    []string{"features/" + name + ".feature"},
 			Strict:   true,
-			Tags:     tagFilter(runtime.GOOS),
+			Tags:     tagFilter(runtime.GOOS, integrationBuild),
 			TestingT: t,
 		},
 	}

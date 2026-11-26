@@ -4,7 +4,7 @@ DATE ?= $(shell date -u +%Y-%m-%d)
 PKG := github.com/allanmedeiros71/vanitas/internal/cli
 LDFLAGS := -s -w -X $(PKG).version=$(VERSION) -X $(PKG).commit=$(COMMIT) -X $(PKG).date=$(DATE)
 
-.PHONY: build test test-integration lint fmt run clean
+.PHONY: build test test-integration lint fmt run clean dev-db dev-db-down
 
 build:
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o vanitas ./cmd/vanitas
@@ -23,6 +23,12 @@ fmt:
 
 run:
 	go run ./cmd/vanitas
+
+dev-db:
+	docker compose up -d --wait
+
+dev-db-down:
+	docker compose down -v
 
 clean:
 	rm -f vanitas vanitas.exe coverage.out coverage.xml
