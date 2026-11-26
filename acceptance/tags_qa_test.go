@@ -37,8 +37,8 @@ func TestUnixTagExclusionRunsFewerScenarios(t *testing.T) {
 	if all != 8 {
 		t.Fatalf("without a tag filter config.feature starts %d scenarios, want 8", all)
 	}
-	withoutUnix := countScenarios(t, tagFilter("windows"))
+	withoutUnix := countScenarios(t, tagFilter("windows", integrationBuild))
 	if withoutUnix != 6 {
-		t.Errorf("with %q config.feature starts %d scenarios, want 6 (the two @unix ones excluded)", tagFilter("windows"), withoutUnix)
+		t.Errorf("with %q config.feature starts %d scenarios, want 6 (the two @unix ones excluded)", tagFilter("windows", integrationBuild), withoutUnix)
 	}
 }
