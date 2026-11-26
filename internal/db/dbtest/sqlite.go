@@ -5,6 +5,7 @@ package dbtest
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,16 +24,30 @@ func SeedFile(name string) string {
 // SQLiteSeed creates a SQLite database file at path from testdata/seed/sqlite.sql.
 func SQLiteSeed(t testing.TB, path string) {
 	t.Helper()
-	script, err := os.ReadFile(SeedFile("sqlite.sql"))
-	if err != nil {
-		t.Fatalf("read sqlite seed: %v", err)
+	if err := seedSQLite(filepath.Dir(SeedFile("sqlite.sql")), "sqlite.sql", path); err != nil {
+		t.Fatalf("seed sqlite: %v", err)
 	}
-	db, err := sql.Open("sqlite", path)
+}
+
+// seedSQLite runs the script seedDir/name in one Exec against the file at dbPath. The script
+// is read through an os.Root so the name cannot escape seedDir.
+func seedSQLite(seedDir, name, dbPath string) error {
+	root, err := os.OpenRoot(seedDir)
 	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
+		return fmt.Errorf("open seed dir: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	script, err := root.ReadFile(name)
+	if err != nil {
+		return fmt.Errorf("read script: %w", err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return fmt.Errorf("open: %w", err)
 	}
 	defer func() { _ = db.Close() }()
 	if _, err := db.ExecContext(context.Background(), string(script)); err != nil {
-		t.Fatalf("run sqlite seed: %v", err)
+		return fmt.Errorf("run script: %w", err)
 	}
+	return nil
 }

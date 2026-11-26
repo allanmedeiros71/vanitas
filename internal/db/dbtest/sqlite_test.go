@@ -3,7 +3,11 @@ package dbtest
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -77,5 +81,51 @@ func TestSQLiteSeedTriggerFires(t *testing.T) {
 	}
 	if n != 10001 {
 		t.Errorf("events after insert = %d, want 10001", n)
+	}
+}
+
+func TestSeedSQLiteErrors(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "bad.sql"), []byte("NOT SQL;"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seedDir := filepath.Dir(SeedFile("sqlite.sql"))
+	for name, tc := range map[string]struct{ seedDir, script, db, want string }{
+		"missing dir":    {filepath.Join(dir, "none"), "x.sql", filepath.Join(dir, "a.db"), "open seed dir"},
+		"missing script": {dir, "none.sql", filepath.Join(dir, "a.db"), "read script"},
+		"escaping name":  {dir, filepath.Join("..", "x.sql"), filepath.Join(dir, "a.db"), "read script"},
+		"bad script":     {dir, "bad.sql", filepath.Join(dir, "b.db"), "run script"},
+		"bad db path":    {seedDir, "sqlite.sql", filepath.Join(dir, "no", "such", "c.db"), "run script"},
+	} {
+		err := seedSQLite(tc.seedDir, tc.script, tc.db)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want containing %q", name, err, tc.want)
+		}
+	}
+}
+
+// recordingTB captures Fatalf instead of failing the real test.
+type recordingTB struct {
+	testing.TB
+	msg string
+}
+
+func (r *recordingTB) Helper() {}
+
+func (r *recordingTB) Fatalf(format string, args ...any) {
+	r.msg = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+func TestSQLiteSeedFatalOnError(t *testing.T) {
+	rec := &recordingTB{TB: t}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		SQLiteSeed(rec, filepath.Join(t.TempDir(), "no", "such", "x.db"))
+	}()
+	<-done
+	if !strings.Contains(rec.msg, "seed sqlite") {
+		t.Errorf("Fatalf message = %q, want it to mention seed sqlite", rec.msg)
 	}
 }
