@@ -61,6 +61,11 @@ func (c Config) GoString() string {
 	return c.String()
 }
 
+// Format implements fmt.Formatter so every verb and flag prints the masked form.
+func (c Config) Format(f fmt.State, _ rune) {
+	_, _ = fmt.Fprint(f, c.String())
+}
+
 // LogValue implements slog.LogValuer so a Config never logs its password.
 func (c Config) LogValue() slog.Value {
 	return slog.StringValue(c.String())
