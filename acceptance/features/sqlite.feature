@@ -54,7 +54,7 @@ Feature: SQLite driver
   @R-02 @T-02-03
   Scenario: Rows keep NULL and empty text and bytes apart
     When I open the SQLite file "seed.db"
-    And I query "SELECT '' AS empty, NULL AS nothing, avatar FROM users WHERE id = 10"
+    And I query "SELECT '' AS empty, NULL AS "nothing", avatar FROM users WHERE id = 10"
     Then the result columns are "empty, nothing, avatar"
     And cell 1 of row 1 is the empty string
     And cell 2 of row 1 is NULL
