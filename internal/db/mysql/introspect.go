@@ -243,6 +243,7 @@ var constraintKinds = map[string]db.ConstraintKind{
 // Constraints lists primary key, unique, foreign key and check constraints.
 func (in introspector) Constraints(ctx context.Context, ref db.ObjectRef) ([]db.Constraint, error) {
 	// MariaDB names checks per table, MySQL per schema: only MariaDB can filter by table.
+	// Only CHECK rows take a clause: a key may share its name with a check elsewhere.
 	checkTable := ""
 	if in.c.info.Product == "MariaDB" {
 		checkTable = " AND cc.TABLE_NAME = tc.TABLE_NAME"
@@ -251,7 +252,8 @@ func (in introspector) Constraints(ctx context.Context, ref db.ObjectRef) ([]db.
 	err := in.each(ctx, `SELECT tc.CONSTRAINT_NAME, tc.CONSTRAINT_TYPE, cc.CHECK_CLAUSE
 		  FROM information_schema.TABLE_CONSTRAINTS tc
 		  LEFT JOIN information_schema.CHECK_CONSTRAINTS cc
-		    ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME`+checkTable+`
+		    ON tc.CONSTRAINT_TYPE = 'CHECK'
+		   AND cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME`+checkTable+`
 		 WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ? AND tc.CONSTRAINT_TYPE IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY', 'CHECK')
 		 ORDER BY tc.CONSTRAINT_NAME`, func(r *sql.Rows) error {
 		var c db.Constraint
