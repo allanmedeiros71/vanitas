@@ -24,6 +24,7 @@ func runPasswordCommand(ctx context.Context, name, command string, timeout time.
 	} else {
 		cmd = exec.CommandContext(ctx, "sh", "-c", command) // #nosec G204 -- user-configured command from connections.toml (D-23)
 	}
+	killTreeOnCancel(cmd)
 	cmd.WaitDelay = time.Second
 	cmd.Stdin = nil
 	cmd.Stderr = nil

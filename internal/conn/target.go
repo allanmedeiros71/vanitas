@@ -28,6 +28,10 @@ func ParseTarget(s string) (Target, error) {
 			return Target{Conn: Connection{Name: s, Driver: "sqlite", Path: s, Temporary: true}}, nil
 		}
 	}
+	// a mistyped URL may carry a password before its last "@": never echo it (S-02-04)
+	if i := strings.LastIndex(s, "@"); i >= 0 {
+		s = "***" + s[i:]
+	}
 	return Target{}, fmt.Errorf("%q is not a URL or a SQLite file (.db, .sqlite, .sqlite3)", s)
 }
 
