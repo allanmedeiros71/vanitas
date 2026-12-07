@@ -8,12 +8,20 @@ import (
 
 const mask = "***"
 
-// MaskURL replaces the password of the userinfo with ***, leaving the rest byte for byte.
+var queryPasswordRE = regexp.MustCompile(`(?i)([?&]password=)[^&#]*`)
+
+// MaskURL replaces the password of the userinfo and a `password` query value with ***,
+// leaving the rest byte for byte.
 func MaskURL(s string) string {
 	_, rest, ok := strings.Cut(s, "://")
 	if !ok {
 		return s
 	}
+	s = maskUserinfo(s, rest)
+	return queryPasswordRE.ReplaceAllString(s, "${1}"+mask)
+}
+
+func maskUserinfo(s, rest string) string {
 	authEnd := strings.IndexAny(rest, "/?#")
 	if authEnd < 0 {
 		authEnd = len(rest)

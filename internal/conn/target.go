@@ -71,6 +71,13 @@ func parseURL(s string) (Target, error) {
 			c.SSLMode = v[0]
 			continue
 		}
+		if strings.EqualFold(k, "password") {
+			// never kept in Params: the file must not hold a password (S-02-01)
+			if password == "" {
+				password = v[0]
+			}
+			continue
+		}
 		if c.Params == nil {
 			c.Params = map[string]string{}
 		}
