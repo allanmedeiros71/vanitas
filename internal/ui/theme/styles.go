@@ -16,6 +16,10 @@ type Styles struct {
 	App, Title, Panel, PanelFocused, PanelTitle, Muted lipgloss.Style
 	FooterKey, FooterDesc, Status, StatusWarning       lipgloss.Style
 	StatusError, Modal, ModalTitle, Selected           lipgloss.Style
+	// TitleProduction is the title bar of a production connection.
+	TitleProduction lipgloss.Style
+	// StatusSuccess is a status line that reports something that worked.
+	StatusSuccess lipgloss.Style
 
 	edge, edgeFocused lipgloss.Style
 	thickFocus        bool
@@ -33,20 +37,22 @@ func NewStyles(t Theme, noColor bool) Styles {
 	}
 	rounded, thick := lipgloss.RoundedBorder(), lipgloss.ThickBorder()
 	s := Styles{
-		App:           plain,
-		Title:         fg("accent").Bold(true),
-		PanelTitle:    fg("fg").Bold(true),
-		Muted:         fg("muted"),
-		FooterKey:     fg("accent"),
-		FooterDesc:    fg("muted"),
-		Status:        fg("fg"),
-		StatusWarning: fg("warning"),
-		StatusError:   fg("error"),
-		ModalTitle:    fg("accent").Bold(true),
-		Selected:      plain.Reverse(true),
-		edge:          fg("border"),
-		edgeFocused:   fg("focus"),
-		thickFocus:    noColor,
+		App:             plain,
+		Title:           fg("accent").Bold(true),
+		TitleProduction: fg("production").Bold(true),
+		StatusSuccess:   fg("success"),
+		PanelTitle:      fg("fg").Bold(true),
+		Muted:           fg("muted"),
+		FooterKey:       fg("accent"),
+		FooterDesc:      fg("muted"),
+		Status:          fg("fg"),
+		StatusWarning:   fg("warning"),
+		StatusError:     fg("error"),
+		ModalTitle:      fg("accent").Bold(true),
+		Selected:        plain.Reverse(true),
+		edge:            fg("border"),
+		edgeFocused:     fg("focus"),
+		thickFocus:      noColor,
 	}
 	s.Panel = fg("border").Border(rounded)
 	s.PanelFocused = plain.Border(rounded)

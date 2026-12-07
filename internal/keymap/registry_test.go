@@ -32,7 +32,7 @@ func TestDefaultsKnowsEveryScope(t *testing.T) {
 	r := Defaults()
 	for _, s := range []Scope{
 		"global", "explorer", "editor.normal", "editor.insert",
-		"grid", "connpicker", "help", "leader",
+		"grid", "connpicker", "help", "leader", "prompt",
 	} {
 		if !r.known(s) {
 			t.Errorf("scope %q is not known", s)
@@ -63,10 +63,15 @@ func TestDefaultsTable(t *testing.T) {
 			{ID: "scroll_down", Scope: ScopeHelp, Desc: "scroll down", Keys: []string{"down"}, Footer: true},
 		},
 		ScopeLeader: {
+			{ID: "disconnect", Scope: ScopeLeader, Desc: "disconnect", Keys: []string{"x"}, Footer: true},
 			{ID: "toggle_explorer", Scope: ScopeLeader, Desc: "toggle explorer", Keys: []string{"e"}, Footer: true},
 			{ID: "switch_theme", Scope: ScopeLeader, Desc: "switch theme", Keys: []string{"t"}, Footer: true},
 			{ID: "quit", Scope: ScopeLeader, Desc: "quit", Keys: []string{"q"}, Footer: true},
 			{ID: "close", Scope: ScopeLeader, Desc: "close", Keys: []string{"esc"}, Footer: true},
+		},
+		ScopePrompt: {
+			{ID: "submit", Scope: ScopePrompt, Desc: "connect", Keys: []string{"enter"}, Footer: true},
+			{ID: "cancel", Scope: ScopePrompt, Desc: "cancel", Keys: []string{"esc"}, Footer: true},
 		},
 	}
 	for s, w := range want {
@@ -82,7 +87,7 @@ func TestDefaultsTable(t *testing.T) {
 func TestScopesOnlyWithActionsInOrder(t *testing.T) {
 	t.Parallel()
 	got := Defaults().Scopes()
-	want := []Scope{ScopeGlobal, ScopeHelp, ScopeLeader}
+	want := []Scope{ScopeGlobal, ScopeHelp, ScopeLeader, ScopePrompt}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Scopes() = %v, want %v", got, want)
 	}

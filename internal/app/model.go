@@ -10,9 +10,11 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/allanmedeiros71/vanitas/internal/config"
+	"github.com/allanmedeiros71/vanitas/internal/conn"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
 	"github.com/allanmedeiros71/vanitas/internal/ui/palette"
+	"github.com/allanmedeiros71/vanitas/internal/ui/prompt"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
@@ -24,6 +26,11 @@ type Options struct {
 	Theme    theme.Theme
 	Warnings []string
 	NoColor  bool
+	// Store holds the saved connections and Resolver turns them into a db.Config.
+	Store    *conn.Store
+	Resolver conn.Resolver
+	// Start is what the app does first; the zero value is the plain shell.
+	Start Start
 }
 
 type panel int
@@ -43,6 +50,7 @@ const (
 	overlayNone overlayKind = iota
 	overlayHelp
 	overlayLeader
+	overlayPrompt
 )
 
 type statusKind int
@@ -51,6 +59,7 @@ const (
 	statusInfo statusKind = iota
 	statusWarning
 	statusError
+	statusSuccess
 )
 
 // Model is the root model. Its zero value is safe to use: it renders nothing until it knows the
@@ -66,23 +75,26 @@ type Model struct {
 	width, height  int
 	status         string
 	statusKind     statusKind
+	session        session
+	prompt         prompt.Model
+	pending        *conn.Target // the target the password prompt is for
 }
 
 // New builds the root model from loaded options.
 func New(opts Options) Model {
 	m := Model{opts: opts, st: theme.NewStyles(opts.Theme, opts.NoColor)}
-	if len(opts.Warnings) > 0 {
+	switch {
+	case len(opts.Warnings) > 0:
 		m.status = strings.Join(opts.Warnings, " · ")
 		m.statusKind = statusWarning
+	case opts.Start.Target != nil:
+		m.status = "Connecting to " + opts.Start.Target.Conn.Name + "…"
 	}
 	return m
 }
 
 // Focused names the focused panel: Explorer, Editor or Results.
 func (m Model) Focused() string { return panelNames[m.focus] }
-
-// Init implements tea.Model.
-func (m Model) Init() tea.Cmd { return nil }
 
 // Update implements tea.Model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -98,6 +110,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.runLeader(msg.Action)
 	case settingsSavedMsg:
 		m = m.onSaved(msg)
+	case connectResultMsg:
+		return m.onConnected(msg)
+	case disconnectedMsg:
+		m = m.onDisconnected(msg)
+	case prompt.SubmittedMsg, prompt.CancelledMsg:
+		return m.onPrompt(msg)
 	}
 	return m, nil
 }
@@ -117,7 +135,11 @@ func (m Model) render() string {
 		return m.smallView()
 	}
 	g := layout(m.width, m.height, !m.explorerHidden)
-	title := m.st.Title.Render("vanitas ─ no connection")
+	titleStyle := m.st.Title
+	if m.session.production {
+		titleStyle = m.st.TitleProduction
+	}
+	title := titleStyle.Render(m.titleText())
 	return strings.Join([]string{
 		fitLine(title, m.width),
 		m.body(g),
@@ -133,6 +155,8 @@ func (m Model) statusBar() string {
 		style = m.st.StatusWarning
 	case statusError:
 		style = m.st.StatusError
+	case statusSuccess:
+		style = m.st.StatusSuccess
 	}
 	return fitLine(style.Render(ansi.Truncate(m.status, m.width, "…")), m.width)
 }
@@ -146,6 +170,8 @@ func (m Model) footer() string {
 		scopes = []keymap.Scope{keymap.ScopeHelp}
 	case overlayLeader:
 		scopes = []keymap.Scope{keymap.ScopeLeader}
+	case overlayPrompt:
+		scopes = []keymap.Scope{keymap.ScopePrompt}
 	default:
 		scopes = []keymap.Scope{m.focusScope(), keymap.ScopeGlobal}
 	}

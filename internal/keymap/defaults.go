@@ -11,12 +11,13 @@ const (
 	ScopeConnPicker   Scope = "connpicker"
 	ScopeHelp         Scope = "help"
 	ScopeLeader       Scope = "leader"
+	ScopePrompt       Scope = "prompt"
 )
 
 // knownScopes lists every scope in declaration order.
 var knownScopes = []Scope{
 	ScopeGlobal, ScopeExplorer, ScopeEditorNormal, ScopeEditorInsert,
-	ScopeGrid, ScopeConnPicker, ScopeHelp, ScopeLeader,
+	ScopeGrid, ScopeConnPicker, ScopeHelp, ScopeLeader, ScopePrompt,
 }
 
 // defaultActions is the phase 1 keymap; its order is the listing order everywhere.
@@ -33,10 +34,13 @@ func defaultActions() []Action {
 		{Scope: ScopeHelp, ID: "close", Keys: []string{"esc"}, Desc: "close", Footer: true},
 		{Scope: ScopeHelp, ID: "scroll_up", Keys: []string{"up"}, Desc: "scroll up", Footer: true},
 		{Scope: ScopeHelp, ID: "scroll_down", Keys: []string{"down"}, Desc: "scroll down", Footer: true},
+		{Scope: ScopeLeader, ID: "disconnect", Keys: []string{"x"}, Desc: "disconnect", Footer: true},
 		{Scope: ScopeLeader, ID: "toggle_explorer", Keys: []string{"e"}, Desc: "toggle explorer", Footer: true},
 		{Scope: ScopeLeader, ID: "switch_theme", Keys: []string{"t"}, Desc: "switch theme", Footer: true},
 		{Scope: ScopeLeader, ID: "quit", Keys: []string{"q"}, Desc: "quit", Footer: true},
 		{Scope: ScopeLeader, ID: "close", Keys: []string{"esc"}, Desc: "close", Footer: true},
+		{Scope: ScopePrompt, ID: "submit", Keys: []string{"enter"}, Desc: "connect", Footer: true},
+		{Scope: ScopePrompt, ID: "cancel", Keys: []string{"esc"}, Desc: "cancel", Footer: true},
 	}
 }
 

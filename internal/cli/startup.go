@@ -1,29 +1,140 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/spf13/cobra"
 
 	"github.com/allanmedeiros71/vanitas/internal/app"
 	"github.com/allanmedeiros71/vanitas/internal/config"
+	"github.com/allanmedeiros71/vanitas/internal/conn"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
 const defaultTheme = "vanitas"
 
-// Startup resolves the configuration paths, sets up logging and loads settings, keymap and theme.
-// The returned function releases the log file. A settings or keymap syntax error is returned as is
-// and nothing is written to the configuration directory.
+// startArgs is what the command line asks the app to open: a saved connection or a target.
+type startArgs struct {
+	connection string
+	target     string
+}
+
+// addStartFlags declares the flags shared by the root command and Prepare.
+func addStartFlags(cmd *cobra.Command, connection *string) {
+	cmd.Flags().StringVarP(connection, "connection", "c", "", "open the saved connection `name`")
+}
+
+// validateTarget accepts at most one argument. A word that is neither a URL nor a SQLite file is
+// reported as an unknown command, the usual cause of such an argument. The text is masked like
+// ParseTarget's: a mistyped URL may carry a password before its last "@".
+func validateTarget(_ *cobra.Command, args []string) error {
+	if err := cobra.MaximumNArgs(1)(nil, args); err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		return nil
+	}
+	if _, err := conn.ParseTarget(args[0]); err == nil || strings.Contains(args[0], "://") {
+		return nil
+	}
+	shown := args[0]
+	if i := strings.LastIndex(shown, "@"); i >= 0 {
+		shown = "***" + shown[i:]
+	}
+	return fmt.Errorf("unknown command %q for \"vanitas\" (it is not a URL or a SQLite file either)", shown)
+}
+
+// parseStartArgs reads the arguments of the root command: [-c name] [url|file].
+func parseStartArgs(args []string) (startArgs, error) {
+	var sa startArgs
+	cmd := &cobra.Command{Use: "vanitas", Args: validateTarget}
+	addStartFlags(cmd, &sa.connection)
+	if err := cmd.ParseFlags(args); err != nil {
+		return startArgs{}, err
+	}
+	rest := cmd.Flags().Args()
+	if err := cmd.ValidateArgs(rest); err != nil {
+		return startArgs{}, err
+	}
+	if len(rest) == 1 {
+		sa.target = rest[0]
+	}
+	return sa, nil
+}
+
+// Startup is Prepare with no arguments and the real environment: the plain shell.
 func Startup() (app.Options, func(), error) {
+	return startup(startArgs{})
+}
+
+func startup(sa startArgs) (app.Options, func(), error) {
 	paths, err := config.ResolvePaths()
 	if err != nil {
 		return app.Options{}, nil, err
 	}
-	return startupIn(paths, os.Getenv("VANITAS_LOG"), theme.NoColorFromEnv())
+	return prepare(paths, sa, os.Getenv)
+}
+
+// Prepare sets up logging, loads settings, keymap, theme and the saved connections, and works
+// out what the command-line arguments (`[-c name] [url|file]`) ask to open. The returned function
+// releases the log file. Nothing is written to the configuration directory, and no TTY is needed.
+func Prepare(paths config.Paths, args []string, getenv func(string) string) (app.Options, func(), error) {
+	sa, err := parseStartArgs(args)
+	if err != nil {
+		return app.Options{}, nil, err
+	}
+	return prepare(paths, sa, getenv)
+}
+
+func prepare(paths config.Paths, sa startArgs, getenv func(string) string) (app.Options, func(), error) {
+	if sa.connection != "" && sa.target != "" {
+		return app.Options{}, nil, errors.New("use either a target or -c, not both")
+	}
+	opts, closeLog, err := startupIn(paths, getenv("VANITAS_LOG"), getenv("NO_COLOR") != "")
+	if err != nil {
+		return app.Options{}, nil, err
+	}
+	if err := attachConnections(&opts, paths, sa); err != nil {
+		closeLog()
+		return app.Options{}, nil, err
+	}
+	return opts, closeLog, nil
+}
+
+// attachConnections loads the store and sets the target to connect to at start.
+func attachConnections(opts *app.Options, paths config.Paths, sa startArgs) error {
+	store, warnings, err := conn.Load(paths.Connections)
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		slog.Warn("startup warning", "warning", w)
+	}
+	opts.Warnings = append(opts.Warnings, warnings...)
+	opts.Store = store
+	opts.Resolver = conn.Resolver{Secrets: conn.Keyring{}}
+	switch {
+	case sa.connection != "":
+		c, err := store.Lookup(sa.connection)
+		if err != nil {
+			return err
+		}
+		opts.Start.Target = &conn.Target{Conn: c}
+	case sa.target != "":
+		t, err := conn.ParseTarget(sa.target)
+		if err != nil {
+			return err
+		}
+		opts.Start.Target = &t
+	}
+	return nil
 }
 
 func startupIn(paths config.Paths, logLevel string, noColor bool) (app.Options, func(), error) {
