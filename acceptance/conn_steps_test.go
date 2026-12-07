@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/cucumber/godog"
 
@@ -24,6 +25,9 @@ type connWorld struct {
 	redacted string
 	rawErr   string
 	cleanup  []func()
+	timeout  time.Duration
+	// mockKeyring is set by the steps that install keyring.MockInit*.
+	mockKeyring bool
 }
 
 func (w *connWorld) reset() {
@@ -152,7 +156,13 @@ func (w *connWorld) resolve(name string) error {
 	if err != nil {
 		return err
 	}
-	r := conn.Resolver{LookupEnv: func(k string) (string, bool) { v, ok := w.env[k]; return v, ok }}
+	r := conn.Resolver{
+		LookupEnv:      func(k string) (string, bool) { v, ok := w.env[k]; return v, ok },
+		CommandTimeout: w.timeout,
+	}
+	if w.mockKeyring { // never the real OS keyring in tests
+		r.Secrets = conn.Keyring{}
+	}
 	w.resolved, w.err = r.Resolve(context.Background(), c)
 	return nil
 }
@@ -184,21 +194,48 @@ func (w *connWorld) saveAgain() error {
 }
 
 func (w *connWorld) newSaved(name, target string) error {
+	return w.newSavedWith(name, target, "")
+}
+
+// newSavedWith saves through SaveConnection, so a URL password lands in the keyring only.
+func (w *connWorld) newSavedWith(name, target, command string) error {
 	t, err := conn.ParseTarget(target)
 	if err != nil {
 		return err
 	}
 	t.Conn.Name = name
 	t.Conn.Temporary = false
+	t.Conn.PasswordCommand = command
 	s, _, err := conn.Load(w.file())
 	if err != nil {
 		return err
 	}
-	if err := s.Add(t.Conn); err != nil {
+	if _, err := conn.SaveConnection(s, conn.Keyring{}, "", t.Conn, t.Password); err != nil {
 		return err
 	}
 	w.store = s
-	return s.Save()
+	return nil
+}
+
+func (w *connWorld) timeoutOf(n int) { w.timeout = time.Duration(n) * time.Second }
+
+func (w *connWorld) resolvedPassword(want string) error {
+	if w.err != nil {
+		return w.err
+	}
+	return eq("resolved password", w.resolved.Config.Password, want)
+}
+
+func (w *connWorld) resolvedTextLacks(secret string) error {
+	if w.err != nil {
+		return w.err
+	}
+	for _, text := range []string{w.resolved.Config.String(), fmt.Sprintf("%v %+v %#v", w.resolved.Config, w.resolved.Config, w.resolved.Config)} {
+		if strings.Contains(text, secret) {
+			return fmt.Errorf("printed configuration contains the password: %s", text)
+		}
+	}
+	return nil
 }
 
 func (w *connWorld) fileContains(want string) error {

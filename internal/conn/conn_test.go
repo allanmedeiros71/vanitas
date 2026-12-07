@@ -64,6 +64,8 @@ func TestParseTargetErrors(t *testing.T) {
 	tests := map[string]string{
 		"oracle://x":                     `unsupported URL scheme "oracle" (use postgres, mysql, mariadb or sqlite)`,
 		"./notes.txt":                    `"./notes.txt" is not a URL or a SQLite file (.db, .sqlite, .sqlite3)`,
+		"postgres:/app:topsecret@h/db":   `"***@h/db" is not a URL or a SQLite file (.db, .sqlite, .sqlite3)`,
+		"a@b:topsecret@h/db":             `"***@h/db" is not a URL or a SQLite file (.db, .sqlite, .sqlite3)`,
 		"postgres://u:topsecret@h:x/d":   "invalid URL",
 		"postgres://u:topsecret@h:0/d":   "invalid URL: port must be a number from 1 to 65535",
 		"postgres://u:topsecret@h:99999": "invalid URL: port must be a number from 1 to 65535",
