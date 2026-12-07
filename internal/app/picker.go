@@ -51,6 +51,13 @@ func (m Model) onPickerMsg(msg tea.Msg) (Model, tea.Cmd) {
 	case connpicker.TestMsg:
 		return m.startTest(conn.Target{Conn: msg.Conn})
 	case connpicker.FormTestMsg:
+		if msg.Password == "" && msg.OldName != "" && msg.OldName != msg.Conn.Name {
+			// renamed in the form: the stored password is still under the old name
+			r := m.opts.Resolver
+			r.Secrets = renamedSecrets{Secrets: r.Secrets, name: msg.OldName}
+			m.status, m.statusKind = "Testing "+msg.Conn.Name+"…", statusInfo
+			return m, testTargetCmd(r, conn.Target{Conn: msg.Conn})
+		}
 		return m.startTest(conn.Target{Conn: msg.Conn, Password: msg.Password})
 	case connpicker.AddMsg:
 		return m.openForm(nil, false), nil
@@ -106,6 +113,19 @@ type testResultMsg struct {
 	name string
 	info db.ServerInfo
 	err  error // already redacted
+}
+
+// renamedSecrets reads every password from under name: the one a renamed connection still has.
+type renamedSecrets struct {
+	conn.Secrets
+	name string
+}
+
+func (r renamedSecrets) Get(string) (string, error) {
+	if r.Secrets == nil {
+		return "", conn.ErrSecretNotFound
+	}
+	return r.Secrets.Get(r.name)
 }
 
 // startTest shows the progress and tests t off the update loop.

@@ -44,8 +44,10 @@ type SaveMsg struct {
 }
 
 // FormTestMsg asks to test the connection as typed in the form; Password is empty when the field
-// was left empty.
+// was left empty. OldName is the name the connection had when the form opened (empty for a new
+// one): the stored password is still under it after a rename.
 type FormTestMsg struct {
+	OldName  string
 	Conn     conn.Connection
 	Password string
 }
@@ -183,7 +185,13 @@ func (f Form) Update(msg tea.Msg) (Form, tea.Cmd) {
 			return SaveMsg{OldName: old, Conn: c, Password: pw}
 		})
 	case actTest:
-		return f.submit(func(c conn.Connection, pw string) tea.Msg { return FormTestMsg{Conn: c, Password: pw} })
+		return f.submit(func(c conn.Connection, pw string) tea.Msg {
+			old := ""
+			if f.existing != nil {
+				old = f.existing.Name
+			}
+			return FormTestMsg{OldName: old, Conn: c, Password: pw}
+		})
 	case actCancel:
 		return f, func() tea.Msg { return FormCancelledMsg{} }
 	}
