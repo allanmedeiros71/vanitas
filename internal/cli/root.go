@@ -33,7 +33,7 @@ func NewRootCommand(info BuildInfo) *cobra.Command {
 		SilenceUsage: true,
 		RunE:         func(*cobra.Command, []string) error { return runTUI() },
 	}
-	root.AddCommand(newVersionCommand(info))
+	root.AddCommand(newVersionCommand(info), newConnectionsCommand())
 	return root
 }
 

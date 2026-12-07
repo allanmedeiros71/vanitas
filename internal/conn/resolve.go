@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/allanmedeiros71/vanitas/internal/db"
 )
@@ -15,7 +16,12 @@ import (
 type Resolver struct {
 	LookupEnv func(string) (string, bool) // nil = os.LookupEnv
 	HomeDir   func() (string, error)      // nil = os.UserHomeDir
+	Secrets   Secrets                     // nil = no keyring lookup
+	// CommandTimeout limits password_command; 0 = 30 s.
+	CommandTimeout time.Duration
 }
+
+const defaultCommandTimeout = 30 * time.Second
 
 // Resolved is a connection ready to open. PasswordKnown is false when the password
 // still has to be fetched from the keyring, a command or the user.
@@ -28,7 +34,11 @@ var varNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Resolve expands ${VAR} templates (saved connections only), the home directory and the
 // driver defaults. The connection itself is never modified, so saving writes the templates.
-func (r Resolver) Resolve(_ context.Context, c Connection) (Resolved, error) {
+func (r Resolver) Resolve(ctx context.Context, c Connection) (Resolved, error) {
+	return r.resolve(ctx, c, false)
+}
+
+func (r Resolver) resolve(ctx context.Context, c Connection, skipPassword bool) (Resolved, error) {
 	lookup := r.LookupEnv
 	if lookup == nil {
 		lookup = os.LookupEnv
@@ -53,13 +63,56 @@ func (r Resolver) Resolve(_ context.Context, c Connection) (Resolved, error) {
 	if c.Port == 0 {
 		c.Port = DefaultPort(c.Driver)
 	}
-	return Resolved{
+	res := Resolved{
 		Config: db.Config{
 			Name: c.Name, Driver: c.Driver, Host: c.Host, Port: c.Port, User: c.User,
 			Database: c.Database, SSLMode: c.SSLMode, Path: c.Path, Params: c.Params, ReadOnly: c.ReadOnly,
 		},
 		PasswordKnown: c.Driver == "sqlite",
-	}, nil
+	}
+	if res.PasswordKnown || skipPassword {
+		return res, nil
+	}
+	pw, known, err := r.password(ctx, c)
+	if err != nil {
+		return Resolved{}, err
+	}
+	res.Config.Password, res.PasswordKnown = pw, known
+	return res, nil
+}
+
+// password looks for the password in D-26 order: password_command, then the keyring.
+// Not found or an unavailable keyring is not an error: the password is asked instead.
+func (r Resolver) password(ctx context.Context, c Connection) (string, bool, error) {
+	if c.PasswordCommand != "" {
+		timeout := r.CommandTimeout
+		if timeout <= 0 {
+			timeout = defaultCommandTimeout
+		}
+		pw, err := runPasswordCommand(ctx, c.Name, c.PasswordCommand, timeout)
+		return pw, err == nil, err
+	}
+	// a temporary target has no saved name, so there is nothing to look up
+	if r.Secrets == nil || c.Temporary {
+		return "", false, nil
+	}
+	pw, err := r.Secrets.Get(c.Name)
+	if err != nil {
+		return "", false, nil
+	}
+	return pw, true, nil
+}
+
+// ResolveTarget resolves a parsed target; the password of the URL wins over every other source.
+func (r Resolver) ResolveTarget(ctx context.Context, t Target) (Resolved, error) {
+	res, err := r.resolve(ctx, t.Conn, t.Password != "")
+	if err != nil {
+		return Resolved{}, err
+	}
+	if t.Password != "" {
+		res.Config.Password, res.PasswordKnown = t.Password, true
+	}
+	return res, nil
 }
 
 func expandAll(c *Connection, lookup func(string) (string, bool)) error {
