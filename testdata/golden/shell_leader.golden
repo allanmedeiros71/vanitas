@@ -28,13 +28,13 @@ vanitas ─ no connection
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
-│                            ││                                                                                        │
 │                            ││                                                                   ╭────────────────────╮
 │                            ││                                                                   │ Menu               │
+│                            ││                                                                   │ x  disconnect      │
 │                            ││                                                                   │ e  toggle explorer │
 │                            ││                                                                   │ t  switch theme    │
 │                            ││                                                                   │ q  quit            │
 │                            ││                                                                   │ esc  close         │
 ╰────────────────────────────╯╰───────────────────────────────────────────────────────────────────╰────────────────────╯
                                                                                                                         
-e toggle explorer  t switch theme  q quit  esc close                                                                    
+x disconnect  e toggle explorer  t switch theme  q quit  esc close                                                      

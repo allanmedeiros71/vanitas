@@ -24,6 +24,7 @@ const (
 	actLeader         = "leader"
 	actQuit           = "quit"
 	actToggleExplorer = "toggle_explorer"
+	actDisconnect     = "disconnect"
 	actSwitchTheme    = "switch_theme"
 	actClose          = "close"
 	actScrollUp       = "scroll_up"
@@ -50,6 +51,7 @@ var globalHandlers = map[string]handler{
 
 // leaderHandlers maps a leader action id to what it does.
 var leaderHandlers = map[string]handler{
+	actDisconnect:     Model.disconnect,
 	actToggleExplorer: func(m Model) (Model, tea.Cmd) { return m.toggleExplorer(), nil },
 	actSwitchTheme:    Model.switchTheme,
 	actQuit:           func(m Model) (Model, tea.Cmd) { return m, tea.Quit },
@@ -85,6 +87,10 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case m.overlay == overlayLeader:
 		var cmd tea.Cmd
 		m.leader, cmd = m.leader.Update(msg)
+		return m, cmd
+	case m.overlay == overlayPrompt:
+		var cmd tea.Cmd
+		m.prompt, cmd = m.prompt.Update(msg)
 		return m, cmd
 	}
 	return m.dispatch(msg, []keymap.Scope{m.focusScope(), keymap.ScopeGlobal}, globalHandlers)
