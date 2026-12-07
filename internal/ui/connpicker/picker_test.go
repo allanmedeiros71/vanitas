@@ -37,17 +37,15 @@ func newPicker(t *testing.T, conns []conn.Connection) Model {
 }
 
 func press(s string) tea.KeyPressMsg {
-	switch s {
-	case "enter":
-		return tea.KeyPressMsg{Code: tea.KeyEnter}
-	case "esc":
-		return tea.KeyPressMsg{Code: tea.KeyEscape}
-	case "up":
-		return tea.KeyPressMsg{Code: tea.KeyUp}
-	case "down":
-		return tea.KeyPressMsg{Code: tea.KeyDown}
-	case "backspace":
-		return tea.KeyPressMsg{Code: tea.KeyBackspace}
+	named := map[string]rune{
+		"enter":     tea.KeyEnter,
+		"esc":       tea.KeyEscape,
+		"up":        tea.KeyUp,
+		"down":      tea.KeyDown,
+		"backspace": tea.KeyBackspace,
+	}
+	if code, ok := named[s]; ok {
+		return tea.KeyPressMsg{Code: code}
 	}
 	return tea.KeyPressMsg{Code: []rune(s)[0], Text: s}
 }
