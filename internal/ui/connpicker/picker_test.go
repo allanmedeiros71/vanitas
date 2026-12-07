@@ -299,8 +299,8 @@ func TestCapturesAndKeyMap(t *testing.T) {
 	if m.Captures(tea.KeyPressMsg{Code: 'q', Mod: tea.ModCtrl}) {
 		t.Error("ctrl+q must fall through to the global quit while filtering")
 	}
-	if got := len(m.KeyMap()); got != 7 {
-		t.Errorf("KeyMap has %d bindings, want 7", got)
+	if got := len(m.KeyMap()); got != 9 {
+		t.Errorf("KeyMap has %d bindings, want 9", got)
 	}
 	if got := m.Blur().focused; got {
 		t.Error("Blur did not blur")

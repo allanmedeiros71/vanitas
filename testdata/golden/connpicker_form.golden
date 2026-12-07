@@ -1,0 +1,40 @@
+vanitas ─ no connection                                                                                                 
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                            ╭──────────────────────────────────────────────────────────────╮                            
+                            │ New connection                                               │                            
+                            │               Name  team-pg                                  │                            
+                            │             Driver  ◂ postgres ▸                             │                            
+                            │               Host  db.test                                  │                            
+                            │               Port  5432                                     │                            
+                            │               User  app                                      │                            
+                            │           Password  •••••••••                                │                            
+                            │ ›         Database  app                                      │                            
+                            │           SSL mode  ◂ prefer ▸                               │                            
+                            │   Password command                                           │                            
+                            │          Read only  [ ]                                      │                            
+                            │         Production  [ ]                                      │                            
+                            │              Color                                           │                            
+                            │                                                              │                            
+                            ╰──────────────────────────────────────────────────────────────╯                            
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+tab/down next field  ctrl+s save  ctrl+t test  esc cancel                                                               

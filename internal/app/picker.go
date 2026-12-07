@@ -49,8 +49,21 @@ func (m Model) onPickerMsg(msg tea.Msg) (Model, tea.Cmd) {
 	case connpicker.ConnectMsg:
 		return m.startConnect(conn.Target{Conn: msg.Conn})
 	case connpicker.TestMsg:
-		m.status, m.statusKind = "Testing "+msg.Conn.Name+"…", statusInfo
-		return m, testCmd(m.opts.Resolver, msg.Conn)
+		return m.startTest(conn.Target{Conn: msg.Conn})
+	case connpicker.FormTestMsg:
+		return m.startTest(conn.Target{Conn: msg.Conn, Password: msg.Password})
+	case connpicker.AddMsg:
+		return m.openForm(nil, false), nil
+	case connpicker.EditMsg:
+		return m, storedCmd(m.opts.Resolver.Secrets, msg.Conn)
+	case editReadyMsg:
+		return m.openForm(&msg.conn, msg.stored), nil
+	case connpicker.SaveMsg:
+		return m, saveCmd(m.opts.Store, m.opts.Resolver.Secrets, msg)
+	case connpicker.FormCancelledMsg:
+		m.formOpen = false
+	case connSavedMsg:
+		return m.onConnSaved(msg), nil
 	case connpicker.DeleteMsg:
 		m.confirm = confirm.New(
 			fmt.Sprintf("Delete connection %q?", msg.Conn.Name),
@@ -95,14 +108,22 @@ type testResultMsg struct {
 	err  error // already redacted
 }
 
-// testCmd resolves, opens, queries the server info of and closes c, off the update loop. Unlike a
-// connection, an authentication failure without a known password is only a failure: no prompt.
-func testCmd(r conn.Resolver, c conn.Connection) tea.Cmd {
+// startTest shows the progress and tests t off the update loop.
+func (m Model) startTest(t conn.Target) (Model, tea.Cmd) {
+	m.status, m.statusKind = "Testing "+t.Conn.Name+"…", statusInfo
+	return m, testTargetCmd(m.opts.Resolver, t)
+}
+
+// testTargetCmd resolves, opens, queries the server info of and closes t, off the update loop.
+// Unlike a connection, an authentication failure without a known password is only a failure: no
+// prompt.
+func testTargetCmd(r conn.Resolver, t conn.Target) tea.Cmd {
+	c := t.Conn
 	return func() tea.Msg {
 		res := testResultMsg{name: c.Name}
 		rctx, cancel := context.WithTimeout(context.Background(), resolveTimeout)
 		defer cancel()
-		resolved, err := r.ResolveTarget(rctx, conn.Target{Conn: c})
+		resolved, err := r.ResolveTarget(rctx, t)
 		if err != nil {
 			res.err = conn.RedactError(err)
 			return res
@@ -170,9 +191,104 @@ func (m Model) onDeleted(msg deletedMsg) Model {
 	return m
 }
 
-// bodyView is the body of the screen: an overlay, the picker, or the shell.
+// editReadyMsg says whether the keyring holds a password for the connection about to be edited.
+type editReadyMsg struct {
+	conn   conn.Connection
+	stored bool
+}
+
+// storedCmd asks the keyring, off the update loop; the password itself is dropped at once.
+func storedCmd(sec conn.Secrets, c conn.Connection) tea.Cmd {
+	return func() tea.Msg {
+		stored := false
+		if sec != nil {
+			_, err := sec.Get(c.Name)
+			stored = err == nil
+		}
+		return editReadyMsg{conn: c, stored: stored}
+	}
+}
+
+// openForm shows the connection form; existing is nil to add a connection.
+func (m Model) openForm(existing *conn.Connection, stored bool) Model {
+	m.form = connpicker.NewForm(existing, stored, m.st, m.registry())
+	m.formOpen = true
+	return m
+}
+
+// formKey routes a key while the form is open: only quit is global, every other key is the form's.
+func (m Model) formKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if id, ok := m.registry().Match(keymap.ScopeGlobal, msg.String()); ok && id == actQuit {
+		return m, tea.Quit
+	}
+	var cmd tea.Cmd
+	m.form, cmd = m.form.Update(msg)
+	return m, cmd
+}
+
+// connSavedMsg is the outcome of saving a connection from the form.
+type connSavedMsg struct {
+	name    string
+	warning bool // the keyring was unavailable
+	err     error
+}
+
+// noKeyring stands in for a missing secret store: nothing is stored and nothing can be.
+type noKeyring struct{}
+
+func (noKeyring) Get(string) (string, error) { return "", conn.ErrSecretNotFound }
+func (noKeyring) Set(string, string) error   { return conn.ErrKeyringUnavailable }
+func (noKeyring) Delete(string) error        { return conn.ErrSecretNotFound }
+
+// saveCmd writes the connection and its password off the update loop. A failed write leaves the
+// store as it was, so the form can save again.
+func saveCmd(s *conn.Store, sec conn.Secrets, msg connpicker.SaveMsg) tea.Cmd {
+	if sec == nil {
+		sec = noKeyring{}
+	}
+	c := msg.Conn
+	return func() tea.Msg {
+		if s == nil {
+			return connSavedMsg{name: c.Name, err: errors.New("no connections file")}
+		}
+		prev, hadPrev := s.Get(msg.OldName)
+		warn, err := conn.SaveConnection(s, sec, msg.OldName, c, msg.Password)
+		var fe *conn.FieldError
+		if err != nil && !errors.As(err, &fe) && !errors.Is(err, conn.ErrUnknownConnection) {
+			if msg.OldName == "" {
+				_ = s.Remove(c.Name)
+			} else if hadPrev {
+				_ = s.Update(c.Name, prev)
+			}
+		}
+		return connSavedMsg{name: c.Name, warning: warn != "", err: err}
+	}
+}
+
+func (m Model) onConnSaved(msg connSavedMsg) Model {
+	if msg.err != nil {
+		var fe *conn.FieldError
+		if errors.As(msg.err, &fe) {
+			m.form = m.form.SetError(msg.err)
+		} else {
+			m.form = m.form.SetError(fmt.Errorf("could not save connections: %w", msg.err))
+		}
+		return m
+	}
+	m.formOpen = false
+	m.picker = m.picker.SetConnections(m.savedConnections()).Select(msg.name)
+	m.status, m.statusKind = "saved "+msg.name, statusSuccess
+	if msg.warning {
+		m.status, m.statusKind = "saved "+msg.name+"; keyring unavailable, the password will be asked when connecting", statusWarning
+	}
+	return m
+}
+
+// bodyView is the body of the screen: an overlay, the form, the picker, or the shell.
 func (m Model) bodyView(g geometry) string {
 	switch {
+	case m.formOpen:
+		return m.form.View(m.width, g.bodyH)
 	case m.overlay == overlayConfirm:
 		return m.confirm.View(m.width, g.bodyH)
 	case m.pickerOpen && m.overlay != overlayHelp && m.overlay != overlayPrompt:

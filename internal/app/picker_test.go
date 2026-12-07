@@ -109,7 +109,7 @@ func TestPickerOpensAtStartupInPlaceOfTheBody(t *testing.T) {
 	if strings.Contains(s, "Explorer") || strings.Contains(s, "No tabs open") {
 		t.Errorf("the body is still shown:\n%s", s)
 	}
-	if _, footer := lastLines(m); footer != "enter connect  d delete  t test  / filter  esc close  ? help" {
+	if _, footer := lastLines(m); footer != "enter connect  a add  e edit  d delete  t test  / filter  esc close  ? help" {
 		t.Errorf("footer %q", footer)
 	}
 }
