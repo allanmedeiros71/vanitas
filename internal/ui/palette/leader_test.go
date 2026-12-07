@@ -34,7 +34,7 @@ func newLeader(t *testing.T) Leader {
 func TestLeaderLines(t *testing.T) {
 	t.Parallel()
 	got := newLeader(t).Lines()
-	want := []string{"Menu", "x  disconnect", "e  toggle explorer", "t  switch theme", "q  quit", "esc  close"}
+	want := []string{"Menu", "c  switch connection", "x  disconnect", "e  toggle explorer", "t  switch theme", "q  quit", "esc  close"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %q", got)
 	}

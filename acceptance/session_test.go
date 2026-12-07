@@ -37,6 +37,9 @@ type sessionWorld struct {
 	// host and port stand for {host} and {port} in step texts; the integration steps set them.
 	host string
 	port int
+	// keepPicker lets a start without arguments open the connection picker; the session
+	// scenarios mean the plain shell by "vanitas starts".
+	keepPicker bool
 }
 
 func (w *sessionWorld) getenv(name string) string { return w.env[name] }
@@ -92,6 +95,9 @@ func (w *sessionWorld) startArgs(args []string) error {
 	opts, closeLogs, err := cli.Prepare(config.PathsIn(w.dir), args, w.getenv)
 	if err != nil {
 		return err
+	}
+	if !w.keepPicker {
+		opts.Start.Picker = false
 	}
 	w.opts, w.closeLogs = opts, closeLogs
 	w.model = app.New(opts)

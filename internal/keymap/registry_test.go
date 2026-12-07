@@ -62,7 +62,21 @@ func TestDefaultsTable(t *testing.T) {
 			{ID: "scroll_up", Scope: ScopeHelp, Desc: "scroll up", Keys: []string{"up"}, Footer: true},
 			{ID: "scroll_down", Scope: ScopeHelp, Desc: "scroll down", Keys: []string{"down"}, Footer: true},
 		},
+		ScopeConnPicker: {
+			{ID: "connect", Scope: ScopeConnPicker, Desc: "connect", Keys: []string{"enter"}, Footer: true},
+			{ID: "delete", Scope: ScopeConnPicker, Desc: "delete", Keys: []string{"d"}, Footer: true},
+			{ID: "test", Scope: ScopeConnPicker, Desc: "test", Keys: []string{"t"}, Footer: true},
+			{ID: "filter", Scope: ScopeConnPicker, Desc: "filter", Keys: []string{"/"}, Footer: true},
+			{ID: "close", Scope: ScopeConnPicker, Desc: "close", Keys: []string{"esc"}, Footer: true},
+			{ID: "up", Scope: ScopeConnPicker, Desc: "up", Keys: []string{"up"}},
+			{ID: "down", Scope: ScopeConnPicker, Desc: "down", Keys: []string{"down"}},
+		},
+		ScopeConfirm: {
+			{ID: "yes", Scope: ScopeConfirm, Desc: "delete", Keys: []string{"y"}, Footer: true},
+			{ID: "no", Scope: ScopeConfirm, Desc: "cancel", Keys: []string{"n", "esc"}, Footer: true},
+		},
 		ScopeLeader: {
+			{ID: "switch_connection", Scope: ScopeLeader, Desc: "switch connection", Keys: []string{"c"}, Footer: true},
 			{ID: "disconnect", Scope: ScopeLeader, Desc: "disconnect", Keys: []string{"x"}, Footer: true},
 			{ID: "toggle_explorer", Scope: ScopeLeader, Desc: "toggle explorer", Keys: []string{"e"}, Footer: true},
 			{ID: "switch_theme", Scope: ScopeLeader, Desc: "switch theme", Keys: []string{"t"}, Footer: true},
@@ -87,7 +101,7 @@ func TestDefaultsTable(t *testing.T) {
 func TestScopesOnlyWithActionsInOrder(t *testing.T) {
 	t.Parallel()
 	got := Defaults().Scopes()
-	want := []Scope{ScopeGlobal, ScopeHelp, ScopeLeader, ScopePrompt}
+	want := []Scope{ScopeGlobal, ScopeConnPicker, ScopeHelp, ScopeLeader, ScopePrompt, ScopeConfirm}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Scopes() = %v, want %v", got, want)
 	}

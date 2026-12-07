@@ -12,6 +12,8 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/config"
 	"github.com/allanmedeiros71/vanitas/internal/conn"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
+	"github.com/allanmedeiros71/vanitas/internal/ui/confirm"
+	"github.com/allanmedeiros71/vanitas/internal/ui/connpicker"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
 	"github.com/allanmedeiros71/vanitas/internal/ui/palette"
 	"github.com/allanmedeiros71/vanitas/internal/ui/prompt"
@@ -51,6 +53,7 @@ const (
 	overlayHelp
 	overlayLeader
 	overlayPrompt
+	overlayConfirm
 )
 
 type statusKind int
@@ -78,6 +81,10 @@ type Model struct {
 	session        session
 	prompt         prompt.Model
 	pending        *conn.Target // the target the password prompt is for
+	picker         connpicker.Model
+	pickerOpen     bool // the picker replaces the body; overlays still open over it
+	confirm        confirm.Model
+	deleting       string // the connection the delete confirmation is for
 }
 
 // New builds the root model from loaded options.
@@ -89,6 +96,9 @@ func New(opts Options) Model {
 		m.statusKind = statusWarning
 	case opts.Start.Target != nil:
 		m.status = "Connecting to " + opts.Start.Target.Conn.Name + "…"
+	}
+	if opts.Start.Picker {
+		m = m.openPicker("")
 	}
 	return m
 }
@@ -116,6 +126,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m = m.onDisconnected(msg)
 	case prompt.SubmittedMsg, prompt.CancelledMsg:
 		return m.onPrompt(msg)
+	case connpicker.ConnectMsg, connpicker.TestMsg, connpicker.DeleteMsg, connpicker.ClosedMsg:
+		return m.onPickerMsg(msg)
+	case confirm.YesMsg, confirm.NoMsg:
+		return m.onConfirm(msg)
+	case testResultMsg:
+		m = m.onTested(msg)
+	case deletedMsg:
+		m = m.onDeleted(msg)
 	}
 	return m, nil
 }
@@ -142,7 +160,7 @@ func (m Model) render() string {
 	title := titleStyle.Render(m.titleText())
 	return strings.Join([]string{
 		fitLine(title, m.width),
-		m.body(g),
+		m.bodyView(g),
 		m.statusBar(),
 		fitLine(m.footer(), m.width),
 	}, "\n")
@@ -158,27 +176,34 @@ func (m Model) statusBar() string {
 	case statusSuccess:
 		style = m.st.StatusSuccess
 	}
-	return fitLine(style.Render(ansi.Truncate(m.status, m.width, "…")), m.width)
+	// a driver error may span several lines; the status bar is one line
+	oneLine := strings.Join(strings.Fields(m.status), " ")
+	return fitLine(style.Render(ansi.Truncate(oneLine, m.width, "…")), m.width)
 }
 
 // footer shows the footer-flagged bindings of the open overlay, or of the focused scope then global.
 func (m Model) footer() string {
 	reg := m.registry()
 	var scopes []keymap.Scope
-	switch m.overlay {
-	case overlayHelp:
+	switch {
+	case m.overlay == overlayHelp:
 		scopes = []keymap.Scope{keymap.ScopeHelp}
-	case overlayLeader:
+	case m.overlay == overlayLeader:
 		scopes = []keymap.Scope{keymap.ScopeLeader}
-	case overlayPrompt:
+	case m.overlay == overlayPrompt:
 		scopes = []keymap.Scope{keymap.ScopePrompt}
+	case m.overlay == overlayConfirm:
+		return help.RenderFooter(confirmFooter(reg.Bindings(keymap.ScopeConfirm)), m.width, m.st)
+	case m.pickerOpen:
+		scopes = []keymap.Scope{keymap.ScopeConnPicker, keymap.ScopeGlobal}
 	default:
 		scopes = []keymap.Scope{m.focusScope(), keymap.ScopeGlobal}
 	}
 	var bs []key.Binding
 	for _, sc := range scopes {
 		for _, b := range reg.Bindings(sc) {
-			if b.Footer {
+			// with the picker open only help of the global keys works, so only it is shown
+			if b.Footer && (!m.pickerOpen || sc != keymap.ScopeGlobal || b.Action == actHelp) {
 				bs = append(bs, b.Binding)
 			}
 		}
