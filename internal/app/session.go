@@ -83,15 +83,18 @@ func connectCmd(r conn.Resolver, t conn.Target) tea.Cmd {
 
 // closeCmd closes c off the update loop.
 func closeCmd(c db.Conn, name string) tea.Cmd {
-	return func() tea.Msg {
-		done := make(chan error, 1)
-		go func() { done <- c.Close() }()
-		select {
-		case err := <-done:
-			return disconnectedMsg{name: name, err: err}
-		case <-time.After(closeTimeout):
-			return disconnectedMsg{name: name, err: errors.New("timed out")}
-		}
+	return func() tea.Msg { return disconnectedMsg{name: name, err: closeWithTimeout(c)} }
+}
+
+// closeWithTimeout closes c, giving up after closeTimeout.
+func closeWithTimeout(c db.Conn) error {
+	done := make(chan error, 1)
+	go func() { done <- c.Close() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(closeTimeout):
+		return errors.New("timed out")
 	}
 }
 
@@ -117,6 +120,9 @@ func (m Model) onConnected(msg connectResultMsg) (Model, tea.Cmd) {
 			return m.askPassword(msg.target), nil
 		}
 		m.status, m.statusKind = fmt.Sprintf("could not connect to %s: %v", msg.name, msg.err), statusError
+		if !m.pickerOpen {
+			m = m.openPicker(msg.name)
+		}
 		return m, nil
 	}
 	old := m.session
@@ -126,6 +132,7 @@ func (m Model) onConnected(msg connectResultMsg) (Model, tea.Cmd) {
 		production: msg.target.Conn.Production,
 	}
 	m.overlay = overlayNone
+	m.pickerOpen = false
 	m.pending = nil
 	m.status = fmt.Sprintf("connected to %s · %s %s", msg.name, msg.info.Product, msg.info.Version)
 	m.statusKind = statusSuccess

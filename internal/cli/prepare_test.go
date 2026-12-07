@@ -62,7 +62,7 @@ func TestPrepareTargets(t *testing.T) {
 	}
 }
 
-func TestPrepareWithoutArgsIsTheShell(t *testing.T) {
+func TestPrepareWithoutArgsOpensThePicker(t *testing.T) {
 	t.Parallel()
 	paths := config.PathsIn(t.TempDir())
 	opts, closeLog, err := Prepare(paths, nil, noEnv)
@@ -70,7 +70,7 @@ func TestPrepareWithoutArgsIsTheShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	closeLog()
-	if opts.Start.Target != nil || opts.Start.Picker || opts.Store == nil {
+	if opts.Start.Target != nil || !opts.Start.Picker || opts.Store == nil {
 		t.Fatalf("options %+v", opts.Start)
 	}
 	if entries, _ := os.ReadDir(paths.Dir); len(entries) != 0 {

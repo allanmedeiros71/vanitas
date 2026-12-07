@@ -69,9 +69,14 @@ func parseStartArgs(args []string) (startArgs, error) {
 	return sa, nil
 }
 
-// Startup is Prepare with no arguments and the real environment: the plain shell.
+// Startup loads everything with no arguments and the real environment and opens the plain
+// shell, not the connection picker.
 func Startup() (app.Options, func(), error) {
-	return startup(startArgs{})
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		return app.Options{}, nil, err
+	}
+	return prepare(paths, startArgs{}, os.Getenv)
 }
 
 func startup(sa startArgs) (app.Options, func(), error) {
@@ -79,7 +84,16 @@ func startup(sa startArgs) (app.Options, func(), error) {
 	if err != nil {
 		return app.Options{}, nil, err
 	}
-	return prepare(paths, sa, os.Getenv)
+	opts, closeLog, err := prepare(paths, sa, os.Getenv)
+	if err == nil {
+		openPickerIfBare(&opts, sa)
+	}
+	return opts, closeLog, err
+}
+
+// openPickerIfBare opens the connection picker at start when nothing was asked to connect to.
+func openPickerIfBare(opts *app.Options, sa startArgs) {
+	opts.Start.Picker = sa.connection == "" && sa.target == ""
 }
 
 // Prepare sets up logging, loads settings, keymap, theme and the saved connections, and works
@@ -90,7 +104,11 @@ func Prepare(paths config.Paths, args []string, getenv func(string) string) (app
 	if err != nil {
 		return app.Options{}, nil, err
 	}
-	return prepare(paths, sa, getenv)
+	opts, closeLog, err := prepare(paths, sa, getenv)
+	if err == nil {
+		openPickerIfBare(&opts, sa)
+	}
+	return opts, closeLog, err
 }
 
 func prepare(paths config.Paths, sa startArgs, getenv func(string) string) (app.Options, func(), error) {
