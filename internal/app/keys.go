@@ -97,6 +97,8 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.confirm, cmd = m.confirm.Update(msg)
 		return m, cmd
+	case m.formOpen:
+		return m.formKey(msg)
 	case m.pickerOpen:
 		return m.pickerKey(msg)
 	}

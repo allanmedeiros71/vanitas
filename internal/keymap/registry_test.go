@@ -64,12 +64,24 @@ func TestDefaultsTable(t *testing.T) {
 		},
 		ScopeConnPicker: {
 			{ID: "connect", Scope: ScopeConnPicker, Desc: "connect", Keys: []string{"enter"}, Footer: true},
+			{ID: "add", Scope: ScopeConnPicker, Desc: "add", Keys: []string{"a"}, Footer: true},
+			{ID: "edit", Scope: ScopeConnPicker, Desc: "edit", Keys: []string{"e"}, Footer: true},
 			{ID: "delete", Scope: ScopeConnPicker, Desc: "delete", Keys: []string{"d"}, Footer: true},
 			{ID: "test", Scope: ScopeConnPicker, Desc: "test", Keys: []string{"t"}, Footer: true},
 			{ID: "filter", Scope: ScopeConnPicker, Desc: "filter", Keys: []string{"/"}, Footer: true},
 			{ID: "close", Scope: ScopeConnPicker, Desc: "close", Keys: []string{"esc"}, Footer: true},
 			{ID: "up", Scope: ScopeConnPicker, Desc: "up", Keys: []string{"up"}},
 			{ID: "down", Scope: ScopeConnPicker, Desc: "down", Keys: []string{"down"}},
+		},
+		ScopeConnForm: {
+			{ID: "next_field", Scope: ScopeConnForm, Desc: "next field", Keys: []string{"tab", "down"}, Footer: true},
+			{ID: "prev_field", Scope: ScopeConnForm, Desc: "prev field", Keys: []string{"shift+tab", "up"}},
+			{ID: "prev_choice", Scope: ScopeConnForm, Desc: "prev choice", Keys: []string{"left"}},
+			{ID: "next_choice", Scope: ScopeConnForm, Desc: "next choice", Keys: []string{"right"}},
+			{ID: "toggle", Scope: ScopeConnForm, Desc: "toggle", Keys: []string{"space"}},
+			{ID: "save", Scope: ScopeConnForm, Desc: "save", Keys: []string{"ctrl+s"}, Footer: true},
+			{ID: "test", Scope: ScopeConnForm, Desc: "test", Keys: []string{"ctrl+t"}, Footer: true},
+			{ID: "cancel", Scope: ScopeConnForm, Desc: "cancel", Keys: []string{"esc"}, Footer: true},
 		},
 		ScopeConfirm: {
 			{ID: "yes", Scope: ScopeConfirm, Desc: "delete", Keys: []string{"y"}, Footer: true},
@@ -101,7 +113,7 @@ func TestDefaultsTable(t *testing.T) {
 func TestScopesOnlyWithActionsInOrder(t *testing.T) {
 	t.Parallel()
 	got := Defaults().Scopes()
-	want := []Scope{ScopeGlobal, ScopeConnPicker, ScopeHelp, ScopeLeader, ScopePrompt, ScopeConfirm}
+	want := []Scope{ScopeGlobal, ScopeConnPicker, ScopeConnForm, ScopeHelp, ScopeLeader, ScopePrompt, ScopeConfirm}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Scopes() = %v, want %v", got, want)
 	}

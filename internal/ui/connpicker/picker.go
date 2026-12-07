@@ -19,6 +19,8 @@ import (
 // Action ids of the connpicker scope, as registered in internal/keymap.
 const (
 	actConnect = "connect"
+	actAdd     = "add"
+	actEdit    = "edit"
 	actDelete  = "delete"
 	actTest    = "test"
 	actFilter  = "filter"
@@ -41,6 +43,12 @@ type ConnectMsg struct{ Conn conn.Connection }
 
 // TestMsg asks to test the selected connection.
 type TestMsg struct{ Conn conn.Connection }
+
+// AddMsg asks to open the form for a new connection.
+type AddMsg struct{}
+
+// EditMsg asks to open the form for the selected connection.
+type EditMsg struct{ Conn conn.Connection }
 
 // DeleteMsg asks to delete the selected connection.
 type DeleteMsg struct{ Conn conn.Connection }
@@ -199,19 +207,32 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.filtering = false
 			return m, nil
 		}
-		return m, m.emit(func(c conn.Connection) tea.Msg { return ConnectMsg{Conn: c} })
-	case actTest:
-		return m, m.emit(func(c conn.Connection) tea.Msg { return TestMsg{Conn: c} })
-	case actDelete:
-		return m, m.emit(func(c conn.Connection) tea.Msg { return DeleteMsg{Conn: c} })
 	case actClose:
 		if m.filtering || m.filter != "" {
 			m.filter, m.filtering = "", false
 			return m.keepSelection(), nil
 		}
-		return m, func() tea.Msg { return ClosedMsg{} }
 	}
-	return m, nil
+	return m, m.request(act)
+}
+
+// request returns the command that tells the app what the action asks for, or nil.
+func (m Model) request(act string) tea.Cmd {
+	switch act {
+	case actConnect:
+		return m.emit(func(c conn.Connection) tea.Msg { return ConnectMsg{Conn: c} })
+	case actTest:
+		return m.emit(func(c conn.Connection) tea.Msg { return TestMsg{Conn: c} })
+	case actAdd:
+		return func() tea.Msg { return AddMsg{} }
+	case actEdit:
+		return m.emit(func(c conn.Connection) tea.Msg { return EditMsg{Conn: c} })
+	case actDelete:
+		return m.emit(func(c conn.Connection) tea.Msg { return DeleteMsg{Conn: c} })
+	case actClose:
+		return func() tea.Msg { return ClosedMsg{} }
+	}
+	return nil
 }
 
 // emit returns a command that sends the message built for the selected connection, or nil.

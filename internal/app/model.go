@@ -85,6 +85,8 @@ type Model struct {
 	pickerOpen     bool // the picker replaces the body; overlays still open over it
 	confirm        confirm.Model
 	deleting       string // the connection the delete confirmation is for
+	form           connpicker.Form
+	formOpen       bool // the connection form replaces the picker
 }
 
 // New builds the root model from loaded options.
@@ -126,8 +128,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m = m.onDisconnected(msg)
 	case prompt.SubmittedMsg, prompt.CancelledMsg:
 		return m.onPrompt(msg)
-	case connpicker.ConnectMsg, connpicker.TestMsg, connpicker.DeleteMsg, connpicker.ClosedMsg:
+	case connpicker.ConnectMsg, connpicker.TestMsg, connpicker.DeleteMsg, connpicker.ClosedMsg,
+		connpicker.AddMsg, connpicker.EditMsg, editReadyMsg, connpicker.SaveMsg, connpicker.FormTestMsg,
+		connpicker.FormCancelledMsg, connSavedMsg:
 		return m.onPickerMsg(msg)
+	case tea.PasteMsg:
+		if m.formOpen {
+			var cmd tea.Cmd
+			m.form, cmd = m.form.Update(msg)
+			return m, cmd
+		}
 	case confirm.YesMsg, confirm.NoMsg:
 		return m.onConfirm(msg)
 	case testResultMsg:
@@ -194,6 +204,8 @@ func (m Model) footer() string {
 		scopes = []keymap.Scope{keymap.ScopePrompt}
 	case m.overlay == overlayConfirm:
 		return help.RenderFooter(confirmFooter(reg.Bindings(keymap.ScopeConfirm)), m.width, m.st)
+	case m.formOpen:
+		scopes = []keymap.Scope{keymap.ScopeConnForm}
 	case m.pickerOpen:
 		scopes = []keymap.Scope{keymap.ScopeConnPicker, keymap.ScopeGlobal}
 	default:
