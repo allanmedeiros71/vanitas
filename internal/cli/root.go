@@ -3,6 +3,7 @@ package cli
 
 import (
 	"io"
+	"log/slog"
 	"os"
 
 	tea "charm.land/bubbletea/v2"
@@ -27,13 +28,21 @@ type BuildInfo struct {
 
 // NewRootCommand builds the vanitas root command.
 func NewRootCommand(info BuildInfo) *cobra.Command {
+	var sa startArgs
 	root := &cobra.Command{
-		Use:          "vanitas",
+		Use:          "vanitas [url|file]",
 		Short:        "A terminal database client",
+		Args:         validateTarget,
 		SilenceUsage: true,
-		RunE:         func(*cobra.Command, []string) error { return runTUI() },
+		RunE: func(_ *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				sa.target = args[0]
+			}
+			return runTUI(sa)
+		},
 	}
-	root.AddCommand(newVersionCommand(info))
+	addStartFlags(root, &sa.connection)
+	root.AddCommand(newVersionCommand(info), newConnectionsCommand())
 	return root
 }
 
@@ -55,12 +64,17 @@ func execute(info BuildInfo, args []string, stdout, stderr io.Writer) int {
 }
 
 // runTUI loads the startup state and runs the app until it quits.
-func runTUI() error {
-	opts, closeLog, err := Startup()
+func runTUI(sa startArgs) error {
+	opts, closeLog, err := startup(sa)
 	if err != nil {
 		return err
 	}
 	defer closeLog()
-	_, err = tea.NewProgram(app.New(opts)).Run()
+	final, err := tea.NewProgram(app.New(opts)).Run()
+	if m, ok := final.(app.Model); ok {
+		if cerr := m.Close(); cerr != nil {
+			slog.Debug("close connection", "err", cerr)
+		}
+	}
 	return err
 }

@@ -53,6 +53,9 @@ func (m Model) body(g geometry) string {
 	if m.overlay == overlayHelp {
 		return m.helpModal.View(m.width, g.bodyH)
 	}
+	if m.overlay == overlayPrompt {
+		return m.prompt.View(m.width, g.bodyH)
+	}
 	main := lipgloss.JoinVertical(lipgloss.Left,
 		fitLine(m.st.Muted.Render("No tabs open"), g.mainW),
 		m.st.RenderPanel("Editor", m.st.Muted.Render("No query tab open"), g.mainW, g.editorH, m.focus == panelEditor),
@@ -60,7 +63,7 @@ func (m Model) body(g geometry) string {
 	)
 	out := main
 	if !m.explorerHidden {
-		explorer := m.st.RenderPanel("Explorer", m.st.Muted.Render("No connection"), g.explorerW, g.bodyH, m.focus == panelExplorer)
+		explorer := m.st.RenderPanel("Explorer", m.st.Muted.Render(m.explorerBody()), g.explorerW, g.bodyH, m.focus == panelExplorer)
 		out = lipgloss.JoinHorizontal(lipgloss.Top, explorer, main)
 	}
 	if m.overlay == overlayLeader {

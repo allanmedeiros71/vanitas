@@ -1,0 +1,49 @@
+# Seeded databases for manual testing (make dev-db). Synthetic credentials, test data only.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app-Pw-123
+      POSTGRES_DB: app
+    ports:
+      - "55432:5432"
+    volumes:
+      - ./testdata/seed/postgres.sql:/docker-entrypoint-initdb.d/seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=app-Pw-123 psql -h 127.0.0.1 -U app -d app -tAc 'select user_count()'"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: root-Pw-123
+      MYSQL_USER: app
+      MYSQL_PASSWORD: app-Pw-123
+      MYSQL_DATABASE: app
+    ports:
+      - "53306:3306"
+    volumes:
+      - ./testdata/seed/mysql.sql:/docker-entrypoint-initdb.d/seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -proot-Pw-123 --silent && mysql -h 127.0.0.1 -uroot -proot-Pw-123 -N -e 'select user_count()' app"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+  mariadb:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: root-Pw-123
+      MARIADB_USER: app
+      MARIADB_PASSWORD: app-Pw-123
+      MARIADB_DATABASE: app
+    ports:
+      - "53307:3306"
+    volumes:
+      - ./testdata/seed/mysql.sql:/docker-entrypoint-initdb.d/seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb -h 127.0.0.1 -uroot -proot-Pw-123 -N -e 'select user_count()' app"]
+      interval: 3s
+      timeout: 5s
+      retries: 40

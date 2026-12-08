@@ -10,9 +10,13 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/allanmedeiros71/vanitas/internal/config"
+	"github.com/allanmedeiros71/vanitas/internal/conn"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
+	"github.com/allanmedeiros71/vanitas/internal/ui/confirm"
+	"github.com/allanmedeiros71/vanitas/internal/ui/connpicker"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
 	"github.com/allanmedeiros71/vanitas/internal/ui/palette"
+	"github.com/allanmedeiros71/vanitas/internal/ui/prompt"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
@@ -24,6 +28,11 @@ type Options struct {
 	Theme    theme.Theme
 	Warnings []string
 	NoColor  bool
+	// Store holds the saved connections and Resolver turns them into a db.Config.
+	Store    *conn.Store
+	Resolver conn.Resolver
+	// Start is what the app does first; the zero value is the plain shell.
+	Start Start
 }
 
 type panel int
@@ -43,6 +52,8 @@ const (
 	overlayNone overlayKind = iota
 	overlayHelp
 	overlayLeader
+	overlayPrompt
+	overlayConfirm
 )
 
 type statusKind int
@@ -51,6 +62,7 @@ const (
 	statusInfo statusKind = iota
 	statusWarning
 	statusError
+	statusSuccess
 )
 
 // Model is the root model. Its zero value is safe to use: it renders nothing until it knows the
@@ -66,23 +78,35 @@ type Model struct {
 	width, height  int
 	status         string
 	statusKind     statusKind
+	session        session
+	prompt         prompt.Model
+	pending        *conn.Target // the target the password prompt is for
+	picker         connpicker.Model
+	pickerOpen     bool // the picker replaces the body; overlays still open over it
+	confirm        confirm.Model
+	deleting       string // the connection the delete confirmation is for
+	form           connpicker.Form
+	formOpen       bool // the connection form replaces the picker
 }
 
 // New builds the root model from loaded options.
 func New(opts Options) Model {
 	m := Model{opts: opts, st: theme.NewStyles(opts.Theme, opts.NoColor)}
-	if len(opts.Warnings) > 0 {
+	switch {
+	case len(opts.Warnings) > 0:
 		m.status = strings.Join(opts.Warnings, " · ")
 		m.statusKind = statusWarning
+	case opts.Start.Target != nil:
+		m.status = "Connecting to " + opts.Start.Target.Conn.Name + "…"
+	}
+	if opts.Start.Picker {
+		m = m.openPicker("")
 	}
 	return m
 }
 
 // Focused names the focused panel: Explorer, Editor or Results.
 func (m Model) Focused() string { return panelNames[m.focus] }
-
-// Init implements tea.Model.
-func (m Model) Init() tea.Cmd { return nil }
 
 // Update implements tea.Model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -98,6 +122,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.runLeader(msg.Action)
 	case settingsSavedMsg:
 		m = m.onSaved(msg)
+	case connectResultMsg:
+		return m.onConnected(msg)
+	case disconnectedMsg:
+		m = m.onDisconnected(msg)
+	case prompt.SubmittedMsg, prompt.CancelledMsg:
+		return m.onPrompt(msg)
+	case connpicker.ConnectMsg, connpicker.TestMsg, connpicker.DeleteMsg, connpicker.ClosedMsg,
+		connpicker.AddMsg, connpicker.EditMsg, editReadyMsg, connpicker.SaveMsg, connpicker.FormTestMsg,
+		connpicker.FormCancelledMsg, connSavedMsg:
+		return m.onPickerMsg(msg)
+	case tea.PasteMsg:
+		if m.formOpen {
+			var cmd tea.Cmd
+			m.form, cmd = m.form.Update(msg)
+			return m, cmd
+		}
+	case confirm.YesMsg, confirm.NoMsg:
+		return m.onConfirm(msg)
+	case testResultMsg:
+		m = m.onTested(msg)
+	case deletedMsg:
+		m = m.onDeleted(msg)
 	}
 	return m, nil
 }
@@ -117,10 +163,14 @@ func (m Model) render() string {
 		return m.smallView()
 	}
 	g := layout(m.width, m.height, !m.explorerHidden)
-	title := m.st.Title.Render("vanitas ─ no connection")
+	titleStyle := m.st.Title
+	if m.session.production {
+		titleStyle = m.st.TitleProduction
+	}
+	title := titleStyle.Render(m.titleText())
 	return strings.Join([]string{
 		fitLine(title, m.width),
-		m.body(g),
+		m.bodyView(g),
 		m.statusBar(),
 		fitLine(m.footer(), m.width),
 	}, "\n")
@@ -133,26 +183,39 @@ func (m Model) statusBar() string {
 		style = m.st.StatusWarning
 	case statusError:
 		style = m.st.StatusError
+	case statusSuccess:
+		style = m.st.StatusSuccess
 	}
-	return fitLine(style.Render(ansi.Truncate(m.status, m.width, "…")), m.width)
+	// a driver error may span several lines; the status bar is one line
+	oneLine := strings.Join(strings.Fields(m.status), " ")
+	return fitLine(style.Render(ansi.Truncate(oneLine, m.width, "…")), m.width)
 }
 
 // footer shows the footer-flagged bindings of the open overlay, or of the focused scope then global.
 func (m Model) footer() string {
 	reg := m.registry()
 	var scopes []keymap.Scope
-	switch m.overlay {
-	case overlayHelp:
+	switch {
+	case m.overlay == overlayHelp:
 		scopes = []keymap.Scope{keymap.ScopeHelp}
-	case overlayLeader:
+	case m.overlay == overlayLeader:
 		scopes = []keymap.Scope{keymap.ScopeLeader}
+	case m.overlay == overlayPrompt:
+		scopes = []keymap.Scope{keymap.ScopePrompt}
+	case m.overlay == overlayConfirm:
+		return help.RenderFooter(confirmFooter(reg.Bindings(keymap.ScopeConfirm)), m.width, m.st)
+	case m.formOpen:
+		scopes = []keymap.Scope{keymap.ScopeConnForm}
+	case m.pickerOpen:
+		scopes = []keymap.Scope{keymap.ScopeConnPicker, keymap.ScopeGlobal}
 	default:
 		scopes = []keymap.Scope{m.focusScope(), keymap.ScopeGlobal}
 	}
 	var bs []key.Binding
 	for _, sc := range scopes {
 		for _, b := range reg.Bindings(sc) {
-			if b.Footer {
+			// with the picker open only help of the global keys works, so only it is shown
+			if b.Footer && (!m.pickerOpen || sc != keymap.ScopeGlobal || b.Action == actHelp) {
 				bs = append(bs, b.Binding)
 			}
 		}

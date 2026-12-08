@@ -24,6 +24,7 @@ const (
 	actLeader         = "leader"
 	actQuit           = "quit"
 	actToggleExplorer = "toggle_explorer"
+	actDisconnect     = "disconnect"
 	actSwitchTheme    = "switch_theme"
 	actClose          = "close"
 	actScrollUp       = "scroll_up"
@@ -50,9 +51,11 @@ var globalHandlers = map[string]handler{
 
 // leaderHandlers maps a leader action id to what it does.
 var leaderHandlers = map[string]handler{
-	actToggleExplorer: func(m Model) (Model, tea.Cmd) { return m.toggleExplorer(), nil },
-	actSwitchTheme:    Model.switchTheme,
-	actQuit:           func(m Model) (Model, tea.Cmd) { return m, tea.Quit },
+	actSwitchConnection: func(m Model) (Model, tea.Cmd) { return m.openPicker(m.session.name), nil },
+	actDisconnect:       Model.disconnect,
+	actToggleExplorer:   func(m Model) (Model, tea.Cmd) { return m.toggleExplorer(), nil },
+	actSwitchTheme:      Model.switchTheme,
+	actQuit:             func(m Model) (Model, tea.Cmd) { return m, tea.Quit },
 }
 
 func (m Model) registry() *keymap.Registry {
@@ -86,6 +89,18 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.leader, cmd = m.leader.Update(msg)
 		return m, cmd
+	case m.overlay == overlayPrompt:
+		var cmd tea.Cmd
+		m.prompt, cmd = m.prompt.Update(msg)
+		return m, cmd
+	case m.overlay == overlayConfirm:
+		var cmd tea.Cmd
+		m.confirm, cmd = m.confirm.Update(msg)
+		return m, cmd
+	case m.formOpen:
+		return m.formKey(msg)
+	case m.pickerOpen:
+		return m.pickerKey(msg)
 	}
 	return m.dispatch(msg, []keymap.Scope{m.focusScope(), keymap.ScopeGlobal}, globalHandlers)
 }
@@ -158,12 +173,16 @@ func (m Model) openHelp() Model {
 			keys.Down = b.Binding
 		}
 	}
+	scope, title := m.focusScope(), m.Focused()
+	if m.pickerOpen {
+		scope, title = keymap.ScopeConnPicker, "Connections"
+	}
 	var sections []help.Section
-	if own := reg.Bindings(m.focusScope()); len(own) > 0 {
-		sections = append(sections, help.Section{Title: m.Focused(), Bindings: toBindings(own)})
+	if own := reg.Bindings(scope); len(own) > 0 {
+		sections = append(sections, help.Section{Title: title, Bindings: toBindings(own)})
 	}
 	sections = append(sections, help.Section{Title: "Global", Bindings: toBindings(reg.Bindings(keymap.ScopeGlobal))})
-	m.helpModal = help.NewModal(m.Focused(), sections, keys, m.st)
+	m.helpModal = help.NewModal(title, sections, keys, m.st)
 	m.overlay = overlayHelp
 	return m
 }

@@ -27,14 +27,14 @@ vanitas ─ no connection
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
-│                            ││                                                                                        │
-│                            ││                                                                                        │
-│                            ││                                                                   ╭────────────────────╮
-│                            ││                                                                   │ Menu               │
-│                            ││                                                                   │ e  toggle explorer │
-│                            ││                                                                   │ t  switch theme    │
-│                            ││                                                                   │ q  quit            │
-│                            ││                                                                   │ esc  close         │
-╰────────────────────────────╯╰───────────────────────────────────────────────────────────────────╰────────────────────╯
+│                            ││                                                                 ╭──────────────────────╮
+│                            ││                                                                 │ Menu                 │
+│                            ││                                                                 │ c  switch connection │
+│                            ││                                                                 │ x  disconnect        │
+│                            ││                                                                 │ e  toggle explorer   │
+│                            ││                                                                 │ t  switch theme      │
+│                            ││                                                                 │ q  quit              │
+│                            ││                                                                 │ esc  close           │
+╰────────────────────────────╯╰─────────────────────────────────────────────────────────────────╰──────────────────────╯
                                                                                                                         
-e toggle explorer  t switch theme  q quit  esc close                                                                    
+c switch connection  x disconnect  e toggle explorer  t switch theme  q quit  esc close                                 
