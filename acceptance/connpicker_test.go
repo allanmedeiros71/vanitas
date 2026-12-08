@@ -177,6 +177,12 @@ func (w *pickerWorld) finishWhile(progress string) error {
 	return nil
 }
 
+// maskPath replaces dir by $DIR in s; the separator that follows it becomes "/", so the goldens
+// are the same on every OS.
+func maskPath(s, dir, sep string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, dir+sep, "$DIR/"), dir, "$DIR")
+}
+
 // maskDir turns the scenario directory into $DIR and pads the line back to its width before the
 // right border: the random name of the directory would otherwise move the border.
 func (w *pickerWorld) maskDir(screen string) string {
@@ -186,7 +192,7 @@ func (w *pickerWorld) maskDir(screen string) string {
 			continue
 		}
 		width := len([]rune(line))
-		body := strings.TrimRight(strings.TrimSuffix(strings.ReplaceAll(line, w.dir, "$DIR"), "│"), " ")
+		body := strings.TrimRight(strings.TrimSuffix(maskPath(line, w.dir, string(filepath.Separator)), "│"), " ")
 		lines[i] = body + strings.Repeat(" ", max(0, width-1-len([]rune(body)))) + "│"
 	}
 	return strings.Join(lines, "\n")
