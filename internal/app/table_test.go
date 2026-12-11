@@ -17,6 +17,7 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/db"
 	"github.com/allanmedeiros71/vanitas/internal/db/dialect"
 	"github.com/allanmedeiros71/vanitas/internal/ui/explorer"
+	"github.com/allanmedeiros71/vanitas/internal/ui/grid"
 	"github.com/allanmedeiros71/vanitas/internal/ui/tabletab"
 )
 
@@ -387,6 +388,32 @@ func TestStatusBarShowsTheMessageThenTheRows(t *testing.T) {
 	m = open(m, obj("public", "orders"))
 	if got := row(); got != "1–5 of 5" {
 		t.Errorf("status after opening %q", got)
+	}
+}
+
+func TestSortGoesToTheActiveTabAndStatusReportsTheLine(t *testing.T) {
+	t.Parallel()
+	m := started(t, tabTarget("tt-sort", ""))
+	if text, isErr := m.Status(); text != "connected to tt-sort · Fake 1.0" || isErr {
+		t.Errorf("status without tabs %q %v", text, isErr)
+	}
+	m = open(m, obj("public", "users"))
+	m = send(m, grid.SortMsg{Column: "id", Desc: true})
+	if text, isErr := m.Status(); text != "1–5 of 5 · sort: id desc" || isErr {
+		t.Errorf("status %q %v", text, isErr)
+	}
+	m = send(m, tabletab.StatusMsg{Tab: 1, Text: "boom\nagain", Error: true})
+	if text, isErr := m.Status(); text != "boom again · 1–5 of 5 · sort: id desc" || !isErr {
+		t.Errorf("status %q %v", text, isErr)
+	}
+	// the next page read replaces the stale message
+	m = send(m, grid.SortMsg{Column: "id", Desc: true})
+	if text, isErr := m.Status(); text != "1–5 of 5" || isErr {
+		t.Errorf("status after the second sort %q %v", text, isErr)
+	}
+	var none Model
+	if next, cmd := none.onGridMsg(grid.SortMsg{Column: "id"}); cmd != nil || len(next.tabs) != 0 {
+		t.Error("a sort without tabs did something")
 	}
 }
 

@@ -6,7 +6,6 @@ package tabletab
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +25,15 @@ import (
 const (
 	tickEvery       = 100 * time.Millisecond
 	defaultPageSize = 500
+	whereCells      = 40 // width of the filter in the status bar
+
+	// Actions of the table and prompt scopes the tab handles.
+	actWhere    = "where"
+	actNextPage = "next_page"
+	actPrevPage = "prev_page"
+	actCount    = "count"
+	actSubmit   = "submit"
+	actCancel   = "cancel"
 )
 
 var frames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -53,6 +61,7 @@ type PageMsg struct {
 	Tab, Seq int
 	Cols     []db.Column
 	Rows     [][]db.Value
+	Meta     *Meta // set by the first read only
 	Err      error
 }
 
@@ -82,6 +91,30 @@ type StatusMsg struct {
 	Error bool
 }
 
+// Meta is what opening a table learns from the catalog before its first page.
+type Meta struct {
+	PK       []string // primary key columns; nil for a view or a table without one
+	Estimate int64
+	Known    bool // the catalog has an estimate
+}
+
+type reqKind int
+
+const (
+	kindOpen  reqKind = iota // first page; the catalog is read first
+	kindPage                 // next or previous page
+	kindSort                 // page 1 with another sort
+	kindWhere                // page 1 with another filter
+)
+
+// request is the page read in flight: what the tab becomes when it succeeds.
+type request struct {
+	kind   reqKind
+	where  string
+	sort   []browse.Order
+	offset int
+}
+
 // Model is one table tab.
 type Model struct {
 	cfg     Config
@@ -89,15 +122,17 @@ type Model struct {
 	cancel  context.CancelFunc
 	grid    grid.Model
 	pageSeq int
-	cntSeq  int
 	pageRun bool // the page read is pending
-	cntRun  bool // the count is pending
+	req     request
 	frame   int
 	loaded  bool
 	offset  int
 	n       int // rows on the current page
-	total   int64
-	counted bool
+	where   string
+	sort    []browse.Order // none or the one the user chose
+	pk      []string
+	in      input
+	cnt
 }
 
 // New builds the tab; Init starts its reads.
@@ -112,13 +147,14 @@ func New(cfg Config) Model {
 	return Model{
 		cfg: cfg, ctx: ctx, cancel: cancel,
 		grid:    grid.New(cfg.Styles, cfg.Registry, cfg.Grid),
-		pageSeq: 1, cntSeq: 1, pageRun: true, cntRun: true,
+		pageSeq: 1, pageRun: true,
+		cnt: cnt{cntSeq: 1},
 	}
 }
 
-// Init reads the first page and counts the rows; the spinner ticks after the reads.
+// Init reads the catalog and the first page; the spinner ticks meanwhile.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.pageCmd(), m.countCmd(), m.tickCmd())
+	return tea.Batch(m.pageCmd(), m.tickCmd())
 }
 
 // Close cancels every running read.
@@ -128,38 +164,75 @@ func (m Model) Close() {
 	}
 }
 
-func (m Model) query() browse.Query {
+// order is the ORDER BY of a read: the user's sort, else the primary key so paging is stable.
+func (m Model) order(sort []browse.Order) []browse.Order {
+	if len(sort) > 0 {
+		return sort
+	}
+	return pkOrder(m.pk)
+}
+
+func (m Model) query(where string, order []browse.Order, offset int) browse.Query {
 	o := m.cfg.Object
 	return browse.Query{
 		Object: db.ObjectRef{Database: o.Database, Schema: o.Schema, Name: o.Name},
+		Where:  where,
+		Order:  order,
 		Limit:  m.cfg.PageSize,
-		Offset: 0,
+		Offset: offset,
 	}
+}
+
+// readMeta reads the primary key (tables only) and the estimate; an error means "none"/"unknown".
+func readMeta(ctx context.Context, c db.Conn, ref db.ObjectRef, table bool) *Meta {
+	in := c.Introspector()
+	meta := &Meta{}
+	if table {
+		if pk, err := in.PrimaryKey(ctx, ref); err == nil {
+			meta.PK = pk
+		}
+	}
+	if n, known, err := in.EstimatedRowCount(ctx, ref); err == nil {
+		meta.Estimate, meta.Known = n, known
+	}
+	return meta
 }
 
 func (m Model) pageCmd() tea.Cmd {
-	parent, c, d, q, id, seq := m.ctx, m.cfg.Conn, m.cfg.Dialect, m.query(), m.cfg.ID, m.pageSeq
+	parent, c, d, id, seq, req := m.ctx, m.cfg.Conn, m.cfg.Dialect, m.cfg.ID, m.pageSeq, m.req
+	q := m.query(req.where, m.order(req.sort), req.offset)
+	table := m.cfg.Object.Kind == db.ObjectTable
 	return func() tea.Msg {
 		ctx, cancel := context.WithCancel(parent)
 		defer cancel()
+		var meta *Meta
+		if req.kind == kindOpen {
+			meta = readMeta(ctx, c, q.Object, table)
+			q.Order = pkOrder(meta.PK)
+		}
 		cols, rows, err := browse.ReadPage(ctx, c, d, q)
-		return PageMsg{Tab: id, Seq: seq, Cols: cols, Rows: rows, Err: err}
+		return PageMsg{Tab: id, Seq: seq, Cols: cols, Rows: rows, Meta: meta, Err: err}
 	}
 }
 
-func (m Model) countCmd() tea.Cmd {
-	parent, c, d, q, id, seq := m.ctx, m.cfg.Conn, m.cfg.Dialect, m.query(), m.cfg.ID, m.cntSeq
-	return func() tea.Msg {
-		ctx, cancel := context.WithCancel(parent)
-		defer cancel()
-		n, err := browse.Count(ctx, c, d, q)
-		return CountMsg{Tab: id, Seq: seq, N: n, Err: err}
+func pkOrder(pk []string) []browse.Order {
+	out := make([]browse.Order, len(pk))
+	for i, c := range pk {
+		out[i] = browse.Order{Column: c}
 	}
+	return out
 }
 
 func (m Model) tickCmd() tea.Cmd {
 	id := m.cfg.ID
 	return tea.Tick(tickEvery, func(time.Time) tea.Msg { return TickMsg{Tab: id} })
+}
+
+// read starts the page read described by m.req.
+func (m Model) read() (Model, tea.Cmd) {
+	m.pageSeq++
+	m.pageRun = true
+	return m, m.pageCmd()
 }
 
 // ID is the id the tab's messages carry.
@@ -176,6 +249,9 @@ func (m Model) Snapshot() grid.Snapshot { return m.grid.Snapshot() }
 
 // Captures reports whether the tab takes k: the grid's keys and the keys of the table scope.
 func (m Model) Captures(k tea.KeyPressMsg) bool {
+	if m.in.open {
+		return k.Mod&(tea.ModCtrl|tea.ModAlt) == 0
+	}
 	if m.grid.Captures(k) {
 		return true
 	}
@@ -185,6 +261,12 @@ func (m Model) Captures(k tea.KeyPressMsg) bool {
 
 func status(tab int, err error) tea.Cmd {
 	msg := StatusMsg{Tab: tab, Text: err.Error(), Error: true}
+	return func() tea.Msg { return msg }
+}
+
+// info is a short message for the status bar.
+func info(tab int, text string) tea.Cmd {
+	msg := StatusMsg{Tab: tab, Text: text}
 	return func() tea.Msg { return msg }
 }
 
@@ -198,6 +280,8 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m.onPage(msg)
 	case CountMsg:
 		return m.onCount(msg)
+	case grid.SortMsg:
+		return m.onSort(msg)
 	case TickMsg:
 		if !m.pageRun && !m.cntRun {
 			return m, nil
@@ -205,13 +289,59 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		m.frame = (m.frame + 1) % len(frames)
 		return m, m.tickCmd()
 	case tea.KeyPressMsg:
-		if m.grid.Captures(msg) {
-			var cmd tea.Cmd
-			m.grid, cmd = m.grid.Update(msg)
-			return m, cmd
-		}
+		return m.onKey(msg)
 	}
 	return m, nil
+}
+
+func (m Model) onKey(k tea.KeyPressMsg) (Model, tea.Cmd) {
+	if m.in.open {
+		return m.inputKey(k)
+	}
+	if m.grid.Captures(k) {
+		var cmd tea.Cmd
+		m.grid, cmd = m.grid.Update(k)
+		return m, cmd
+	}
+	id, _ := m.cfg.Registry.Match(keymap.ScopeTable, k.String())
+	switch id {
+	case actWhere:
+		m.in = input{open: true, text: m.where}
+	case actNextPage:
+		return m.page(1)
+	case actPrevPage:
+		return m.page(-1)
+	case actCount:
+		return m.toggleCount()
+	}
+	return m, nil
+}
+
+// page moves one page forward or back; a page that cannot exist is a short message, not a read.
+func (m Model) page(dir int) (Model, tea.Cmd) {
+	if m.pageRun {
+		return m, nil
+	}
+	next := m.offset + dir*m.cfg.PageSize
+	switch {
+	case dir < 0 && m.offset == 0:
+		return m, info(m.cfg.ID, "first page")
+	case dir > 0 && m.kind == totalExact && next >= int(m.total):
+		return m, info(m.cfg.ID, "last page")
+	}
+	m.req = request{kind: kindPage, where: m.where, sort: m.sort, offset: max(next, 0)}
+	return m.read()
+}
+
+// onSort reloads page 1 sorted by the column the grid named; the same column and direction again
+// removes the sort.
+func (m Model) onSort(s grid.SortMsg) (Model, tea.Cmd) {
+	next := []browse.Order{{Column: s.Column, Desc: s.Desc}}
+	if len(m.sort) == 1 && m.sort[0] == next[0] {
+		next = nil
+	}
+	m.req = request{kind: kindSort, where: m.where, sort: next}
+	return m.read()
 }
 
 func (m Model) onPage(msg PageMsg) (Model, tea.Cmd) {
@@ -222,20 +352,28 @@ func (m Model) onPage(msg PageMsg) (Model, tea.Cmd) {
 	if msg.Err != nil {
 		return m, status(m.cfg.ID, msg.Err)
 	}
+	req := m.req
+	if req.kind == kindPage && len(msg.Rows) == 0 {
+		// Nothing beyond the current page: keep the rows, the table ends where this page began.
+		m.kind, m.total = totalExact, int64(req.offset)
+		return m.cancelCount(), info(m.cfg.ID, "last page")
+	}
 	m.grid = m.grid.SetData(msg.Cols, msg.Rows)
-	m.loaded, m.n = true, len(msg.Rows)
-	return m, nil
-}
-
-func (m Model) onCount(msg CountMsg) (Model, tea.Cmd) {
-	if msg.Seq != m.cntSeq {
-		return m, nil
+	m.loaded, m.n, m.offset = true, len(msg.Rows), req.offset
+	m.where, m.sort = req.where, req.sort
+	if req.kind == kindWhere {
+		m.in = input{}
 	}
-	m.cntRun = false
-	if msg.Err != nil {
-		return m, status(m.cfg.ID, msg.Err)
+	if msg.Meta != nil {
+		m.pk, m.est, m.estKnown = msg.Meta.PK, msg.Meta.Estimate, msg.Meta.Known
 	}
-	m.total, m.counted = msg.N, true
+	switch {
+	case m.n < m.cfg.PageSize:
+		m.kind, m.total = totalExact, int64(m.offset+m.n)
+		return m.cancelCount(), nil
+	case req.kind == kindOpen || req.kind == kindWhere:
+		return m.applyCountPolicy()
+	}
 	return m, nil
 }
 
@@ -248,17 +386,22 @@ func (m Model) StatusSegments() []string {
 	if !m.loaded {
 		return nil
 	}
-	if m.n == 0 {
-		return []string{"0 rows"}
+	rows := "0 rows"
+	if m.n > 0 {
+		rows = fmt.Sprintf("%d–%d of %s", m.offset+1, m.offset+m.n, m.totalText())
 	}
-	total := "counting…"
-	switch {
-	case m.counted:
-		total = strconv.FormatInt(m.total, 10)
-	case !m.cntRun:
-		total = "?" // the count failed
+	out := []string{rows}
+	if m.where != "" {
+		out = append(out, "where: "+ansi.Truncate(safe.Text(m.where), whereCells, "…"))
 	}
-	return []string{fmt.Sprintf("%d–%d of %s", m.offset+1, m.offset+m.n, total)}
+	if len(m.sort) == 1 {
+		dir := "asc"
+		if m.sort[0].Desc {
+			dir = "desc"
+		}
+		out = append(out, "sort: "+safe.Text(m.sort[0].Column)+" "+dir)
+	}
+	return out
 }
 
 // View draws the sub-tab line and the grid (or the loading line) in width x height cells.
@@ -286,6 +429,9 @@ func (m Model) View(width, height int) string {
 			lines = append(lines, "")
 		}
 		return head + "\n" + strings.Join(lines, "\n")
+	}
+	if m.in.open && height > 2 {
+		return head + "\n" + m.inputLine(width) + "\n" + m.grid.View(width, height-2)
 	}
 	return head + "\n" + m.grid.View(width, height-1)
 }

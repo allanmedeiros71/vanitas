@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -360,6 +361,145 @@ func (w *tuiWorld) tabBarShows(text string) error {
 	return nil
 }
 
+func (w *tuiWorld) statusLacks(text string) error {
+	if got := w.row(1); strings.Contains(got, unescape(text)) {
+		return fmt.Errorf("status bar %q contains %q", got, unescape(text))
+	}
+	return nil
+}
+
+func (w *tuiWorld) statusIsError() error {
+	if text, isErr := w.model.Status(); !isErr {
+		return fmt.Errorf("the status bar is not an error: %q", text)
+	}
+	return nil
+}
+
+func (w *tuiWorld) rowCountFinishes() error {
+	if err := w.finish(); err != nil {
+		return err
+	}
+	if got := w.row(1); strings.Contains(got, "counting…") {
+		return fmt.Errorf("the count is still running: %q", got)
+	}
+	return nil
+}
+
+// whereText is what the WHERE line holds, or false when the line is not on the screen.
+func (w *tuiWorld) whereText() (string, bool) {
+	for _, line := range strings.Split(w.screen(), "\n") {
+		start := strings.Index(line, "WHERE ")
+		end := strings.Index(line, "▏")
+		if start >= 0 && end > start {
+			return line[start+len("WHERE ") : end], true
+		}
+	}
+	return "", false
+}
+
+func (w *tuiWorld) clearInput() error {
+	for range 500 {
+		text, ok := w.whereText()
+		if !ok {
+			return fmt.Errorf("the WHERE input is not open:\n%s", w.screen())
+		}
+		if text == "" {
+			return nil
+		}
+		if err := w.press("backspace"); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("the WHERE input is not empty after 500 presses")
+}
+
+func (w *tuiWorld) moveToColumn(quoted string) error {
+	col := unescape(quoted[1 : len(quoted)-1])
+	if err := w.press("0"); err != nil {
+		return err
+	}
+	snap, ok := w.model.GridSnapshot()
+	for ok && snap.Col < len(snap.Columns) {
+		if snap.Columns[snap.Col] == col {
+			return nil
+		}
+		if err := w.press("w"); err != nil {
+			return err
+		}
+		next, _ := w.model.GridSnapshot()
+		if next.Col == snap.Col {
+			break
+		}
+		snap = next
+	}
+	return fmt.Errorf("the grid never reached the column %q (columns %v)", col, snap.Columns)
+}
+
+// quoteIdent quotes a SQLite identifier.
+func quoteIdent(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
+
+// openSQLite opens a file of the scenario's directory with its own handle, as another program would.
+func (w *tuiWorld) openSQLite(file string) (*sql.DB, error) {
+	return sql.Open("sqlite", filepath.Join(w.dir, file))
+}
+
+func (w *tuiWorld) statisticsSay(file, table string, rows int) error {
+	sdb, err := w.openSQLite(file)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = sdb.Close() }()
+	if _, err := sdb.Exec("ANALYZE"); err != nil {
+		return err
+	}
+	res, err := sdb.Exec("UPDATE sqlite_stat1 SET stat = ? WHERE tbl = ? AND idx IS NULL", strconv.Itoa(rows), table)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	_, err = sdb.Exec("INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES (?, NULL, ?)", table, strconv.Itoa(rows))
+	return err
+}
+
+func (w *tuiWorld) sqliteStillHas(file string, want int, table string) error {
+	sdb, err := w.openSQLite(file)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = sdb.Close() }()
+	var got int
+	if err := sdb.QueryRow("SELECT COUNT(*) FROM " + quoteIdent(table)).Scan(&got); err != nil {
+		return err
+	}
+	if got != want {
+		return fmt.Errorf("%s has %d rows, want %d", table, got, want)
+	}
+	return nil
+}
+
+func (w *tuiWorld) sqliteTableHolding(file, table, column, values string) error {
+	sdb, err := w.openSQLite(file)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = sdb.Close() }()
+	if _, err := sdb.Exec("CREATE TABLE " + quoteIdent(table) + " (" + quoteIdent(column) + " INTEGER)"); err != nil {
+		return err
+	}
+	for _, v := range strings.Split(values, ",") {
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil {
+			return err
+		}
+		if _, err := sdb.Exec("INSERT INTO "+quoteIdent(table)+" VALUES (?)", n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // registerTUISteps adds the steps every phase 3 TUI feature shares.
 func registerTUISteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	text := `"((?:[^"\\]|\\.)*)"`
@@ -392,6 +532,14 @@ func registerTUISteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	sc.Step(`^the tab bar shows (\d+) tabs$`, w.tabCount)
 	sc.Step(`^the active tab is `+text+`$`, w.activeTab)
 	sc.Step(`^the tab bar shows `+text+`$`, w.tabBarShows)
+	sc.Step(`^the status bar does not contain `+text+`$`, w.statusLacks)
+	sc.Step(`^the status bar shows an error$`, w.statusIsError)
+	sc.Step(`^the row count finishes$`, w.rowCountFinishes)
+	sc.Step(`^I clear the input$`, w.clearInput)
+	sc.Step(`^I move to the column ("(?:[^"\\]|\\.)*"|'[^']*')$`, w.moveToColumn)
+	sc.Step(`^the SQLite statistics of "([^"]*)" say "([^"]*)" has (\d+) rows$`, w.statisticsSay)
+	sc.Step(`^the SQLite file "([^"]*)" still has (\d+) rows in "([^"]*)"$`, w.sqliteStillHas)
+	sc.Step(`^the SQLite file "([^"]*)" has a table "([^"]*)" with the column '([^']*)' holding ([\d, ]+)$`, w.sqliteTableHolding)
 	for _, add := range tuiSteps {
 		add(sc, w)
 	}
