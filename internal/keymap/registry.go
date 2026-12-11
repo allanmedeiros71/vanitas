@@ -125,6 +125,23 @@ func (r *Registry) Match(s Scope, keyStr string) (string, bool) {
 	return "", false
 }
 
+// IsPrefix reports whether some bound key of s starts with keyStr and a space, that is, whether
+// keyStr is the first press of a two-key sequence such as "g g".
+//
+// A component keeps a pending prefix: on a key, if a prefix is pending, it tries
+// Match(s, pending+" "+key) and clears the prefix (no match: the key is handled alone); else if
+// IsPrefix(s, key) it stores the key as pending; else it tries Match(s, key).
+func (r *Registry) IsPrefix(s Scope, keyStr string) bool {
+	for _, e := range r.actions[s] {
+		for _, k := range e.Keys {
+			if strings.HasPrefix(k, keyStr+" ") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // DisplayKey returns the label shown for a key string: "space" is "␣", others are unchanged.
 func DisplayKey(k string) string {
 	if k == "space" {
