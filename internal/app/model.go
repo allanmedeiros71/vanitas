@@ -14,9 +14,11 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
 	"github.com/allanmedeiros71/vanitas/internal/ui/confirm"
 	"github.com/allanmedeiros71/vanitas/internal/ui/connpicker"
+	"github.com/allanmedeiros71/vanitas/internal/ui/explorer"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
 	"github.com/allanmedeiros71/vanitas/internal/ui/palette"
 	"github.com/allanmedeiros71/vanitas/internal/ui/prompt"
+	"github.com/allanmedeiros71/vanitas/internal/ui/safe"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
@@ -87,6 +89,8 @@ type Model struct {
 	deleting       string // the connection the delete confirmation is for
 	form           connpicker.Form
 	formOpen       bool // the connection form replaces the picker
+	explorer       explorer.Model
+	explorerGen    int // generation of the current explorer; messages of another are ignored
 }
 
 // New builds the root model from loaded options.
@@ -144,6 +148,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m = m.onTested(msg)
 	case deletedMsg:
 		m = m.onDeleted(msg)
+	default:
+		// the explorer's own messages (loads, ticks); anything else is ignored there
+		return m.onExplorerMsg(msg)
 	}
 	return m, nil
 }
@@ -187,7 +194,7 @@ func (m Model) statusBar() string {
 		style = m.st.StatusSuccess
 	}
 	// a driver error may span several lines; the status bar is one line
-	oneLine := strings.Join(strings.Fields(m.status), " ")
+	oneLine := safe.Text(strings.Join(strings.Fields(m.status), " "))
 	return fitLine(style.Render(ansi.Truncate(oneLine, m.width, "…")), m.width)
 }
 
@@ -208,6 +215,8 @@ func (m Model) footer() string {
 		scopes = []keymap.Scope{keymap.ScopeConnForm}
 	case m.pickerOpen:
 		scopes = []keymap.Scope{keymap.ScopeConnPicker, keymap.ScopeGlobal}
+	case m.focus == panelExplorer && m.session.conn != nil:
+		return help.RenderFooter(m.explorerFooter(), m.width, m.st)
 	default:
 		scopes = []keymap.Scope{m.focusScope(), keymap.ScopeGlobal}
 	}

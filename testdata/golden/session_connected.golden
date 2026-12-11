@@ -1,9 +1,9 @@
 vanitas ─ conn: notes ─ db: seed.db                                                                                     
 ╭─Explorer───────────────────╮No tabs open                                                                              
-│SQLite <version>            │╭─Editor─────────────────────────────────────────────────────────────────────────────────╮
-│                            ││No query tab open                                                                       │
-│                            ││                                                                                        │
-│                            ││                                                                                        │
+│›▾ main                     │╭─Editor─────────────────────────────────────────────────────────────────────────────────╮
+│   ▸ tables (5)             ││No query tab open                                                                       │
+│   ▸ views (1)              ││                                                                                        │
+│   ▸ triggers (1)           ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
@@ -37,4 +37,4 @@ vanitas ─ conn: notes ─ db: seed.db
 │                            ││                                                                                        │
 ╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
 connected to notes · SQLite <version>                                                                                   
-alt+1 explorer  alt+2 editor  alt+3 results  ? help  ␣ menu  ctrl+q quit                                                
+enter open  l/h expand/collapse  / filter  R reload  ␣ menu  ? help                                                     

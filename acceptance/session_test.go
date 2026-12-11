@@ -218,7 +218,7 @@ func (w *sessionWorld) end() {
 var sessionSteps []func(*godog.ScenarioContext, *sessionWorld)
 
 func TestSessionFeature(t *testing.T) {
-	runFeatureExcept(t, "session", []string{"@T-03-04"}, func(sc *godog.ScenarioContext) {
+	runFeature(t, "session", func(sc *godog.ScenarioContext) {
 		w := &sessionWorld{}
 		sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
 			*w = sessionWorld{shellWorld: shellWorld{t: t}, env: map[string]string{}}

@@ -101,6 +101,10 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.formKey(msg)
 	case m.pickerOpen:
 		return m.pickerKey(msg)
+	case m.focus == panelExplorer && m.session.conn != nil && m.explorer.Captures(msg):
+		var cmd tea.Cmd
+		m.explorer, cmd = m.explorer.Update(msg)
+		return m, cmd
 	}
 	return m.dispatch(msg, []keymap.Scope{m.focusScope(), keymap.ScopeGlobal}, globalHandlers)
 }

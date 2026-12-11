@@ -63,7 +63,7 @@ func (m Model) body(g geometry) string {
 	)
 	out := main
 	if !m.explorerHidden {
-		explorer := m.st.RenderPanel("Explorer", m.st.Muted.Render(m.explorerBody()), g.explorerW, g.bodyH, m.focus == panelExplorer)
+		explorer := m.st.RenderPanel("Explorer", m.explorerView(g.explorerW-2, g.bodyH-2), g.explorerW, g.bodyH, m.focus == panelExplorer)
 		out = lipgloss.JoinHorizontal(lipgloss.Top, explorer, main)
 	}
 	if m.overlay == overlayLeader {
