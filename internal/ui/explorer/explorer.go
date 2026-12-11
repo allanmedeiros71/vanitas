@@ -590,6 +590,7 @@ func (m Model) expand(n *node) (Model, tea.Cmd) {
 	}
 	if n.loaded {
 		n.expanded, n.opened = true, true
+		m.refilter()
 		return m, nil
 	}
 	return m.load(n, true)
