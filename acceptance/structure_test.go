@@ -4,18 +4,81 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cucumber/godog"
 
 	"github.com/allanmedeiros71/vanitas/internal/db"
+	"github.com/allanmedeiros71/vanitas/internal/ui/grid"
 )
 
 // structureWorld adds the DDL of the last introspector call to the session world.
 type structureWorld struct {
-	sessionWorld
+	tuiWorld
 	ddl string
+}
+
+// structureGrid is the grid of the table tab's active sub-tab.
+func (w *structureWorld) structureGrid() (grid.Snapshot, error) {
+	snap, ok := w.model.GridSnapshot()
+	if !ok {
+		return snap, fmt.Errorf("no table tab is open:\n%s", w.screen())
+	}
+	return snap, nil
+}
+
+func (w *structureWorld) gridHasColumns(list string) error {
+	snap, err := w.structureGrid()
+	if err != nil {
+		return err
+	}
+	if want := strings.Split(unescape(list), ", "); !slices.Equal(snap.Columns, want) {
+		return fmt.Errorf("the structure grid has the columns %q, want %q:\n%s", snap.Columns, want, w.screen())
+	}
+	return nil
+}
+
+// gridHasRowWith wants one row in which each text is a substring of some cell.
+func (w *structureWorld) gridHasRowWith(texts ...string) error {
+	snap, err := w.structureGrid()
+	if err != nil {
+		return err
+	}
+	for _, row := range snap.Rows {
+		all := true
+		for _, t := range texts {
+			want := unescape(t)
+			all = all && slices.ContainsFunc(row, func(c grid.Cell) bool { return strings.Contains(c.Full, want) })
+		}
+		if all {
+			return nil
+		}
+	}
+	return fmt.Errorf("no structure row has %q:\n%s", texts, w.screen())
+}
+
+// gridHasRow wants a row whose cells equal the "|"-separated, trimmed parts.
+func (w *structureWorld) gridHasRow(spec string) error {
+	snap, err := w.structureGrid()
+	if err != nil {
+		return err
+	}
+	parts := strings.Split(unescape(spec), "|")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	for _, row := range snap.Rows {
+		full := make([]string, len(row))
+		for i, c := range row {
+			full[i] = c.Full
+		}
+		if slices.Equal(full, parts) {
+			return nil
+		}
+	}
+	return fmt.Errorf("no structure row is %q:\n%s", parts, w.screen())
 }
 
 // askDDL opens conn-less: it takes the DDL of ref from the open connection and keeps it.
@@ -53,10 +116,10 @@ func (w *structureWorld) ddlContains(text string) error {
 var structureSteps []func(*godog.ScenarioContext, *structureWorld)
 
 func TestStructureFeature(t *testing.T) {
-	runFeatureTasks(t, "structure", []string{"@T-03-02"}, func(sc *godog.ScenarioContext) {
+	runFeature(t, "structure", func(sc *godog.ScenarioContext) {
 		w := &structureWorld{}
 		sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
-			*w = structureWorld{sessionWorld: sessionWorld{shellWorld: shellWorld{t: t}, env: map[string]string{}}}
+			*w = structureWorld{tuiWorld: tuiWorld{sessionWorld: sessionWorld{shellWorld: shellWorld{t: t}, env: map[string]string{}}}}
 			return ctx, nil
 		})
 		sc.After(func(ctx context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
@@ -64,11 +127,13 @@ func TestStructureFeature(t *testing.T) {
 			return ctx, nil
 		})
 		text := `"((?:[^"\\]|\\.)*)"`
-		sc.Step(`^an empty configuration directory$`, w.emptyDir)
-		// The clipboard fake arrives with T-03-09; T-03-10 makes this step real.
-		sc.Step(`^a working clipboard$`, func() {})
-		sc.Step(`^a copy of the SQLite seed database named "([^"]*)"$`, w.seedCopy)
-		sc.Step(`^a terminal of (\d+)x(\d+)$`, w.terminal)
+		registerTUISteps(sc, &w.tuiWorld)
+		sc.Step(`^the structure grid has the columns `+text+`$`, w.gridHasColumns)
+		sc.Step(`^the structure grid has a row with `+text+` and `+text+`$`,
+			func(a, b string) error { return w.gridHasRowWith(a, b) })
+		sc.Step(`^the structure grid has a row with `+text+`, `+text+` and `+text+`$`,
+			func(a, b, c string) error { return w.gridHasRowWith(a, b, c) })
+		sc.Step(`^the structure grid has the row `+text+`$`, w.gridHasRow)
 		sc.Step(`^I ask the SQLite introspector of "([^"]*)" for the DDL of "([^"]*)"$`, w.sqliteDDL)
 		sc.Step(`^the DDL contains `+text+`$`, w.ddlContains)
 		for _, add := range structureSteps {

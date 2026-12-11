@@ -6,6 +6,7 @@ package tabletab
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
 	"github.com/allanmedeiros71/vanitas/internal/ui/grid"
 	"github.com/allanmedeiros71/vanitas/internal/ui/safe"
+	"github.com/allanmedeiros71/vanitas/internal/ui/structure"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
@@ -34,11 +36,31 @@ const (
 	actCount    = "count"
 	actSubmit   = "submit"
 	actCancel   = "cancel"
+	actCopyDDL  = "copy_ddl"
+)
+
+// structActs are the sub-tab actions, in sub-tab order; the first is Records.
+var structActs = []string{"records", "columns", "constraints", "foreign_keys", "indexes"}
+
+// emptyTexts are shown instead of the grid when a structure sub-tab has no rows.
+var emptyTexts = map[int]string{
+	subConstraints: structure.NoConstraints,
+	subForeignKeys: structure.NoForeignKeys,
+	subIndexes:     structure.NoIndexes,
+}
+
+// The sub-tabs, as indexes of subTabs.
+const (
+	subRecords = iota
+	subColumns
+	subConstraints
+	subForeignKeys
+	subIndexes
 )
 
 var frames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
-// subTabs is the sub-tab line; only Records works in this phase step.
+// subTabs is the sub-tab line.
 var subTabs = []string{"1 Records", "2 Columns", "3 Constraints", "4 FKs", "5 Indexes"}
 
 // Config is what a table tab needs from the app.
@@ -72,6 +94,14 @@ type CountMsg struct {
 	Err      error
 }
 
+// StructMsg is the outcome of reading one structure sub-tab.
+type StructMsg struct {
+	Tab, Sub int
+	Cols     []db.Column
+	Rows     [][]db.Value
+	Err      error
+}
+
 // TickMsg advances the spinner while a read is pending.
 type TickMsg struct{ Tab int }
 
@@ -80,6 +110,9 @@ func (m PageMsg) TabID() int { return m.Tab }
 
 // TabID implements Msg.
 func (m CountMsg) TabID() int { return m.Tab }
+
+// TabID implements Msg.
+func (m StructMsg) TabID() int { return m.Tab }
 
 // TabID implements Msg.
 func (m TickMsg) TabID() int { return m.Tab }
@@ -133,6 +166,8 @@ type Model struct {
 	pk      []string
 	in      input
 	cnt
+	sub   int // the sub-tab shown, an index of subTabs
+	views [subIndexes + 1]subView
 }
 
 // New builds the tab; Init starts its reads.
@@ -244,15 +279,15 @@ func (m Model) Object() db.Object { return m.cfg.Object }
 // Loading reports whether the first page is still being read.
 func (m Model) Loading() bool { return m.pageRun && !m.loaded }
 
-// Snapshot returns the state of the grid for tests.
-func (m Model) Snapshot() grid.Snapshot { return m.grid.Snapshot() }
+// Snapshot returns the state of the grid shown, for tests.
+func (m Model) Snapshot() grid.Snapshot { return m.activeGrid().Snapshot() }
 
 // Captures reports whether the tab takes k: the grid's keys and the keys of the table scope.
 func (m Model) Captures(k tea.KeyPressMsg) bool {
 	if m.in.open {
 		return k.Mod&(tea.ModCtrl|tea.ModAlt) == 0
 	}
-	if m.grid.Captures(k) {
+	if m.activeGrid().Captures(k) {
 		return true
 	}
 	_, ok := m.cfg.Registry.Match(keymap.ScopeTable, k.String())
@@ -282,8 +317,10 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m.onCount(msg)
 	case grid.SortMsg:
 		return m.onSort(msg)
+	case StructMsg:
+		return m.onStruct(msg)
 	case TickMsg:
-		if !m.pageRun && !m.cntRun {
+		if !m.pageRun && !m.cntRun && !m.structRunning() {
 			return m, nil
 		}
 		m.frame = (m.frame + 1) % len(frames)
@@ -298,12 +335,25 @@ func (m Model) onKey(k tea.KeyPressMsg) (Model, tea.Cmd) {
 	if m.in.open {
 		return m.inputKey(k)
 	}
-	if m.grid.Captures(k) {
+	if m.activeGrid().Captures(k) {
 		var cmd tea.Cmd
-		m.grid, cmd = m.grid.Update(k)
+		if m.sub == subRecords {
+			m.grid, cmd = m.grid.Update(k)
+		} else {
+			m.views[m.sub].grid, cmd = m.views[m.sub].grid.Update(k)
+		}
 		return m, cmd
 	}
 	id, _ := m.cfg.Registry.Match(keymap.ScopeTable, k.String())
+	if i := slices.Index(structActs, id); i >= 0 {
+		return m.show(i)
+	}
+	if id == actCopyDDL {
+		return m, m.ddlCmd()
+	}
+	if m.sub != subRecords {
+		return m, nil // paging, filtering and counting belong to the records
+	}
 	switch id {
 	case actWhere:
 		m.in = input{open: true, text: m.where}
@@ -380,10 +430,10 @@ func (m Model) onPage(msg PageMsg) (Model, tea.Cmd) {
 // StatusSegments returns the segments of the app status bar: the rows shown and the total, or
 // the find summary while a find is active.
 func (m Model) StatusSegments() []string {
-	if s, ok := m.grid.FindStatus(); ok {
+	if s, ok := m.activeGrid().FindStatus(); ok {
 		return []string{s}
 	}
-	if !m.loaded {
+	if m.sub != subRecords || !m.loaded {
 		return nil
 	}
 	rows := "0 rows"
@@ -404,6 +454,149 @@ func (m Model) StatusSegments() []string {
 	return out
 }
 
+// subView is one structure sub-tab: its grid and what is known of its read.
+type subView struct {
+	grid   grid.Model
+	loaded bool
+	run    bool // the read is pending
+	empty  bool // read, and there is nothing to list: the muted text replaces the grid
+}
+
+func (m Model) structRunning() bool {
+	return slices.ContainsFunc(m.views[:], func(v subView) bool { return v.run })
+}
+
+// activeGrid is the grid of the sub-tab shown.
+func (m Model) activeGrid() grid.Model {
+	if m.sub == subRecords {
+		return m.grid
+	}
+	return m.views[m.sub].grid
+}
+
+func (m Model) ref() db.ObjectRef {
+	o := m.cfg.Object
+	return db.ObjectRef{Database: o.Database, Schema: o.Schema, Name: o.Name}
+}
+
+// show switches to sub-tab i; a structure sub-tab is read on its first visit and kept.
+func (m Model) show(i int) (Model, tea.Cmd) {
+	m.sub = i
+	if i == subRecords || m.views[i].loaded || m.views[i].run {
+		return m, nil
+	}
+	opts := m.cfg.Grid
+	opts.CopyRow, opts.NoSort = true, true
+	ticking := m.pageRun || m.cntRun || m.structRunning()
+	m.views[i] = subView{grid: grid.New(m.cfg.Styles, m.cfg.Registry, opts), run: true}
+	if ticking {
+		return m, m.structCmd(i)
+	}
+	return m, tea.Batch(m.structCmd(i), m.tickCmd())
+}
+
+// tolerate drops the error of a read a view cannot answer (it has no key, constraint or index).
+func tolerate(table bool, err error) error {
+	if table {
+		return err
+	}
+	return nil
+}
+
+// readStructure reads what structure sub-tab sub lists and shapes it for the grid.
+func readStructure(ctx context.Context, in db.Introspector, ref db.ObjectRef, sub int, table bool) ([]db.Column, [][]db.Value, error) {
+	switch sub {
+	case subColumns:
+		infos, err := in.Columns(ctx, ref)
+		if err != nil {
+			return nil, nil, err
+		}
+		pk, err := in.PrimaryKey(ctx, ref)
+		if err = tolerate(table, err); err != nil {
+			return nil, nil, err
+		}
+		cols, rows := structure.Columns(infos, pk)
+		return cols, rows, nil
+	case subConstraints:
+		cs, err := in.Constraints(ctx, ref)
+		if err = tolerate(table, err); err != nil {
+			return nil, nil, err
+		}
+		cols, rows := structure.Constraints(cs)
+		return cols, rows, nil
+	case subForeignKeys:
+		fks, err := in.ForeignKeys(ctx, ref)
+		if err = tolerate(table, err); err != nil {
+			return nil, nil, err
+		}
+		cols, rows := structure.ForeignKeys(ref.Schema, fks)
+		return cols, rows, nil
+	}
+	idx, err := in.Indexes(ctx, ref)
+	if err = tolerate(table, err); err != nil {
+		return nil, nil, err
+	}
+	cols, rows := structure.Indexes(idx)
+	return cols, rows, nil
+}
+
+func (m Model) structCmd(sub int) tea.Cmd {
+	parent, c, id, ref := m.ctx, m.cfg.Conn, m.cfg.ID, m.ref()
+	table := m.cfg.Object.Kind == db.ObjectTable
+	return func() tea.Msg {
+		ctx, cancel := context.WithCancel(parent)
+		defer cancel()
+		cols, rows, err := readStructure(ctx, c.Introspector(), ref, sub, table)
+		return StructMsg{Tab: id, Sub: sub, Cols: cols, Rows: rows, Err: err}
+	}
+}
+
+func (m Model) onStruct(msg StructMsg) (Model, tea.Cmd) {
+	v := m.views[msg.Sub]
+	v.run = false
+	if msg.Err != nil {
+		m.views[msg.Sub] = v
+		return m, status(m.cfg.ID, msg.Err)
+	}
+	v.grid = v.grid.SetData(msg.Cols, msg.Rows)
+	v.loaded = true
+	v.empty = len(msg.Rows) == 0 && emptyTexts[msg.Sub] != ""
+	m.views[msg.Sub] = v
+	return m, nil
+}
+
+// ddlCmd reads the DDL of the object and hands it to the app to copy; the text is never kept.
+func (m Model) ddlCmd() tea.Cmd {
+	parent, c, id, ref := m.ctx, m.cfg.Conn, m.cfg.ID, m.ref()
+	name := m.cfg.Object.Name
+	return func() tea.Msg {
+		ctx, cancel := context.WithCancel(parent)
+		defer cancel()
+		ddl, err := c.Introspector().DDL(ctx, ref)
+		if err != nil {
+			return StatusMsg{Tab: id, Text: "could not read DDL: " + err.Error(), Error: true}
+		}
+		return grid.CopyMsg{Text: ddl, What: "DDL of " + name}
+	}
+}
+
+// subBody draws a structure sub-tab under its head line.
+func (m Model) subBody(head string, width, height int) string {
+	v := m.views[m.sub]
+	if !v.run && !v.empty {
+		return head + "\n" + v.grid.View(width, height-1)
+	}
+	text := frames[m.frame] + " Loading " + safe.Text(m.cfg.Object.Name) + "…"
+	if v.empty {
+		text = emptyTexts[m.sub]
+	}
+	lines := []string{m.cfg.Styles.Muted.Render(ansi.Truncate(text, width, "…"))}
+	for len(lines) < height-1 {
+		lines = append(lines, "")
+	}
+	return head + "\n" + strings.Join(lines, "\n")
+}
+
 // View draws the sub-tab line and the grid (or the loading line) in width x height cells.
 func (m Model) View(width, height int) string {
 	if height <= 0 || width <= 0 {
@@ -412,7 +605,7 @@ func (m Model) View(width, height int) string {
 	parts := make([]string, len(subTabs))
 	for i, s := range subTabs {
 		style := m.cfg.Styles.Muted
-		if i == 0 {
+		if i == m.sub {
 			style = m.cfg.Styles.Accent
 		}
 		parts[i] = style.Render(s)
@@ -421,6 +614,9 @@ func (m Model) View(width, height int) string {
 	head += strings.Repeat(" ", max(0, width-lipgloss.Width(head)))
 	if height == 1 {
 		return head
+	}
+	if m.sub != subRecords {
+		return m.subBody(head, width, height)
 	}
 	if m.Loading() {
 		text := frames[m.frame] + " Loading " + safe.Text(m.cfg.Object.Name) + "…"

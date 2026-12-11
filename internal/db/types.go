@@ -143,6 +143,7 @@ type ColumnInfo struct {
 	DBType   string
 	Nullable bool
 	Default  *string
+	Comment  string // the column's comment; empty when none
 }
 
 // ForeignKey describes a foreign key constraint.

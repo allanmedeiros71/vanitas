@@ -144,13 +144,13 @@ func stripDisplayWidth(columnType string) string {
 // Columns lists the columns of a table or view in table order.
 func (in introspector) Columns(ctx context.Context, ref db.ObjectRef) ([]db.ColumnInfo, error) {
 	out := []db.ColumnInfo{}
-	err := in.each(ctx, `SELECT COLUMN_NAME, ORDINAL_POSITION, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT
+	err := in.each(ctx, `SELECT COLUMN_NAME, ORDINAL_POSITION, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_COMMENT
 		  FROM information_schema.COLUMNS
 		 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
 		 ORDER BY ORDINAL_POSITION`, func(r *sql.Rows) error {
 		var ci db.ColumnInfo
 		var nullable string
-		if err := r.Scan(&ci.Name, &ci.Position, &ci.DBType, &nullable, &ci.Default); err != nil {
+		if err := r.Scan(&ci.Name, &ci.Position, &ci.DBType, &nullable, &ci.Default, &ci.Comment); err != nil {
 			return err
 		}
 		ci.DBType = stripDisplayWidth(ci.DBType)
