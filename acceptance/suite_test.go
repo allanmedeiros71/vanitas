@@ -2,6 +2,7 @@
 package acceptance
 
 import (
+	"context"
 	"runtime"
 	"strings"
 	"testing"
@@ -43,6 +44,69 @@ func TestTagFilter(t *testing.T) {
 }
 
 // runFeature runs features/<name>.feature in strict mode.
+// taskTagFilter restricts base to the scenarios tagged with one of tasks. godog tag filters use
+// "&&" for AND and "," for OR (lowest precedence, no parentheses), so each task tag is ANDed
+// with base and the results are ORed. No tasks means no restriction.
+func taskTagFilter(base string, tasks []string) string {
+	if len(tasks) == 0 {
+		return base
+	}
+	parts := make([]string, len(tasks))
+	for i, task := range tasks {
+		parts[i] = task
+		if base != "" {
+			parts[i] = task + " && " + base
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+func TestTaskTagFilter(t *testing.T) {
+	for _, tc := range []struct {
+		base  string
+		tasks []string
+		want  string
+	}{
+		{"~@integration", []string{"@T-03-03", "@T-03-04"}, "@T-03-03 && ~@integration,@T-03-04 && ~@integration"},
+		{"", []string{"@T-03-03", "@T-03-04"}, "@T-03-03,@T-03-04"},
+		{"~@integration", nil, "~@integration"},
+		{"", nil, ""},
+	} {
+		if got := taskTagFilter(tc.base, tc.tasks); got != tc.want {
+			t.Errorf("taskTagFilter(%q, %v) = %q, want %q", tc.base, tc.tasks, got, tc.want)
+		}
+	}
+}
+
+func TestRunFeatureTasksSelectsByTag(t *testing.T) {
+	// No scenario of cli.feature carries this tag, so none may run.
+	runFeatureTasks(t, "cli", []string{"@T-00-00"}, func(sc *godog.ScenarioContext) {
+		sc.Before(func(ctx context.Context, s *godog.Scenario) (context.Context, error) {
+			t.Errorf("scenario %q ran although its tag is not selected", s.Name)
+			return ctx, nil
+		})
+	})
+}
+
+// runFeatureTasks is runFeature restricted to the scenarios of tasks, for a feature file that is
+// only partly implemented.
+func runFeatureTasks(t *testing.T, name string, tasks []string, init func(*godog.ScenarioContext)) {
+	t.Helper()
+	suite := godog.TestSuite{
+		ScenarioInitializer: init,
+		Options: &godog.Options{
+			Format:   "pretty",
+			Paths:    []string{"features/" + name + ".feature"},
+			Strict:   true,
+			Tags:     taskTagFilter(tagFilter(runtime.GOOS, integrationBuild), tasks),
+			TestingT: t,
+		},
+	}
+	if suite.Run() != 0 {
+		t.Fatalf("feature %s failed", name)
+	}
+}
+
 func runFeature(t *testing.T, name string, init func(*godog.ScenarioContext)) {
 	t.Helper()
 	suite := godog.TestSuite{

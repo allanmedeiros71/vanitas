@@ -3,35 +3,35 @@ vanitas ─ no connection
                                                                                                                         
                                                                                                                         
                                                                                                                         
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
                   ╭──────────────────────────────────────────────────────────────────────────────────╮                  
                   │Help — Results                                                                    │                  
                   │Filter: type to filter                                                            │                  
+                  │Results                                                                           │                  
+                  │left/h  left                                                                      │                  
+                  │down/j  down                                                                      │                  
+                  │up/k  up                                                                          │                  
+                  │right/l  right                                                                    │                  
+                  │w  next column                                                                    │                  
+                  │b  prev column                                                                    │                  
+                  │0  first column                                                                   │                  
+                  │$  last column                                                                    │                  
+                  │g g  first row                                                                    │                  
+                  │G  last row                                                                       │                  
+                  │ctrl+d  half page down                                                            │                  
+                  │ctrl+u  half page up                                                              │                  
+                  │v/enter  view                                                                     │                  
+                  │y  copy                                                                           │                  
+                  │ctrl+f  find                                                                      │                  
+                  │+  wider column                                                                   │                  
+                  │-  narrower column                                                                │                  
+                  │K  sort asc                                                                       │                  
+                  │J  sort desc                                                                      │                  
                   │Global                                                                            │                  
                   │alt+1  explorer                                                                   │                  
                   │alt+2  editor                                                                     │                  
                   │alt+3  results                                                                    │                  
                   │tab  next panel                                                                   │                  
-                  │shift+tab  prev panel                                                             │                  
-                  │?  help                                                                           │                  
-                  │␣  menu                                                                           │                  
-                  │ctrl+q  quit                                                                      │                  
                   ╰──────────────────────────────────────────────────────────────────────────────────╯                  
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
                                                                                                                         
                                                                                                                         
                                                                                                                         
