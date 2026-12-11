@@ -41,6 +41,7 @@ type shellWorld struct {
 	stderr    bytes.Buffer
 	exitCode  int
 	closeLogs func()
+	raw       []string // payloads of the tea.RawMsg the app asked to write to the terminal
 }
 
 func (w *shellWorld) setEnv(name, value string) {
@@ -140,6 +141,10 @@ func (w *shellWorld) run(cmd tea.Cmd) error {
 				return err
 			}
 		}
+		return nil
+	case tea.RawMsg:
+		// what the program would write straight to the terminal
+		w.raw = append(w.raw, fmt.Sprint(msg.Msg))
 		return nil
 	default:
 		return w.send(msg)

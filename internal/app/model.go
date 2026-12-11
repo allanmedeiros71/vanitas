@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/allanmedeiros71/vanitas/internal/clipboard"
 	"github.com/allanmedeiros71/vanitas/internal/config"
 	"github.com/allanmedeiros71/vanitas/internal/conn"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
@@ -36,7 +37,12 @@ type Options struct {
 	Resolver conn.Resolver
 	// Start is what the app does first; the zero value is the plain shell.
 	Start Start
+	// Clipboard copies the grid's text; the zero value uses OSC 52 only.
+	Clipboard clipboard.Copier
 }
+
+// copiedMsg reports a finished copy; what names the copied thing for the status line.
+type copiedMsg struct{ what string }
 
 type panel int
 

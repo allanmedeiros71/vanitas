@@ -8,6 +8,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/allanmedeiros71/vanitas/internal/db"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
@@ -109,6 +110,9 @@ func (m Model) onTableMsg(msg tea.Msg) (Model, tea.Cmd) {
 		return m.onTabStatus(msg), nil
 	case grid.SortMsg, grid.CopyMsg:
 		return m.onGridMsg(msg)
+	case copiedMsg:
+		m.status, m.statusKind = "copied "+msg.what, statusSuccess
+		return m, nil
 	}
 	return m.onExplorerMsg(msg)
 }
@@ -177,13 +181,34 @@ func (m Model) onTabStatus(msg tabletab.StatusMsg) Model {
 	return m
 }
 
-// onGridMsg handles what the grid asks for: a sort goes to the active tab; copy comes with a
-// later task.
+// onGridMsg handles what the grid asks for: a sort goes to the active tab, a copy to the
+// clipboard.
 func (m Model) onGridMsg(msg tea.Msg) (Model, tea.Cmd) {
-	if _, ok := msg.(grid.SortMsg); ok && m.hasTab() {
-		return m.updateTab(m.activeTab, msg)
+	switch msg := msg.(type) {
+	case grid.SortMsg:
+		if m.hasTab() {
+			return m.updateTab(m.activeTab, msg)
+		}
+	case grid.CopyMsg:
+		return m, m.copyCmd(msg)
 	}
 	return m, nil
+}
+
+// copyCmd copies the text off the update loop; when the system clipboard cannot be used it also
+// sends the OSC 52 sequence. The text lives only in the closure, never in the model or the log.
+func (m Model) copyCmd(msg grid.CopyMsg) tea.Cmd {
+	copier := m.opts.Clipboard
+	return func() tea.Msg {
+		done := copiedMsg{what: msg.What}
+		if !copier.Copy(msg.Text) {
+			return done
+		}
+		return tea.BatchMsg{
+			tea.Raw(ansi.SetSystemClipboard(msg.Text)),
+			func() tea.Msg { return done },
+		}
+	}
 }
 
 // Status returns the status line as shown and whether it is in the error style (read-only view

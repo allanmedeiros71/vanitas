@@ -82,6 +82,21 @@ func TestStartupInvalidFilesFail(t *testing.T) {
 	}
 }
 
+func TestPrepareSetsTheClipboardFromTheEnvironment(t *testing.T) {
+	t.Parallel()
+	paths := config.PathsIn(t.TempDir())
+	for env, want := range map[string]bool{"/dev/pts/1": true, "": false} {
+		opts, closeLog, err := Prepare(paths, nil, envOf(map[string]string{"SSH_TTY": env}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeLog()
+		if opts.Clipboard.SSH != want || opts.Clipboard.System == nil {
+			t.Fatalf("SSH_TTY=%q: %+v", env, opts.Clipboard)
+		}
+	}
+}
+
 func TestDebugLogFile(t *testing.T) {
 	paths := config.PathsIn(filepath.Join(t.TempDir(), "nested"))
 	write2 := func() {
