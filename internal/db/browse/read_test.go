@@ -136,6 +136,47 @@ func TestBalancedBreakoutFails(t *testing.T) {
 	canWrite(t, c)
 }
 
+// TestAttachBreakoutFails closes the read-only transaction, turns query_only off and ATTACHes
+// the open file (or a mode=rw URI of it) to delete through the alias (review of attempt 2).
+func TestAttachBreakoutFails(t *testing.T) {
+	for _, uri := range []bool{false, true} {
+		c, path := openSeed(t)
+		ctx := context.Background()
+		d := dialect.SQLite()
+		target := path
+		if uri {
+			target = "file:" + filepath.ToSlash(path) + "?mode=rw"
+		}
+		where := "1=1); COMMIT; PRAGMA query_only = 0; ATTACH '" + strings.ReplaceAll(target, "'", "''") +
+			"' AS w; DELETE FROM w.order_items; SELECT (1"
+		items := db.ObjectRef{Schema: "main", Name: "order_items"}
+		before, err := browse.Count(ctx, c, d, browse.Query{Object: items})
+		if err != nil || before == 0 {
+			t.Fatalf("order_items before = %d, err %v", before, err)
+		}
+		q := browse.Query{Object: users, Where: where, Limit: 10}
+		if _, _, err := browse.ReadPage(ctx, c, d, q); err == nil {
+			t.Errorf("uri %v: ReadPage with an ATTACH breakout succeeded", uri)
+		}
+		if _, err := browse.Count(ctx, c, d, q); err == nil {
+			t.Errorf("uri %v: Count with an ATTACH breakout succeeded", uri)
+		}
+		if n, err := browse.Count(ctx, c, d, browse.Query{Object: items}); err != nil || n != before {
+			t.Errorf("uri %v: order_items after breakout = %d (err %v), want %d", uri, n, err, before)
+		}
+		// The next read on the pooled read-only connection sees no attached database and
+		// still refuses writes.
+		attached := browse.Query{Object: users, Where: "EXISTS (SELECT 1 FROM pragma_database_list WHERE name = 'w')"}
+		if n, err := browse.Count(ctx, c, d, attached); err != nil || n != 0 {
+			t.Errorf("uri %v: rows seeing an attached w = %d (err %v), want 0", uri, n, err)
+		}
+		if _, err := browse.Count(ctx, c, d, browse.Query{Object: users, Where: "1=1); DELETE FROM order_items; SELECT (1"}); err == nil {
+			t.Errorf("uri %v: a write after the breakout succeeded", uri)
+		}
+		canWrite(t, c)
+	}
+}
+
 func TestUnknownColumnKeepsDatabaseError(t *testing.T) {
 	c, _ := openSeed(t)
 	_, err := browse.Count(context.Background(), c, dialect.SQLite(), browse.Query{Object: users, Where: "nosuchcol = 1"})

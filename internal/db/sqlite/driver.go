@@ -12,7 +12,7 @@ import (
 	"os"
 	"path/filepath"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
+	msqlite "modernc.org/sqlite" // registers the "sqlite" database/sql driver
 
 	"github.com/allanmedeiros71/vanitas/internal/db"
 	"github.com/allanmedeiros71/vanitas/internal/db/dialect"
@@ -48,19 +48,16 @@ func (Driver) Open(ctx context.Context, cfg db.Config) (db.Conn, error) {
 		return nil, fmt.Errorf("sqlite: %w", err)
 	}
 	sdb.SetMaxOpenConns(1)
-	c := &Conn{db: sdb, ro: sdb, readOnly: cfg.ReadOnly}
-	if !cfg.ReadOnly {
-		// Read-only transactions run on a second handle opened with mode=ro: the file is
-		// opened read-only by the engine, so no statement in the text (PRAGMA query_only = 0,
-		// COMMIT, a chained DELETE) can make it writable.
-		ro, err := sql.Open("sqlite", dsn(path, true))
-		if err != nil {
-			_ = sdb.Close()
-			return nil, fmt.Errorf("sqlite: %w", err)
-		}
-		ro.SetMaxOpenConns(1)
-		c.ro = ro
+	// Read-only transactions run on a dedicated handle opened with mode=ro, whose connection
+	// gets the readOnlyPolicy authorizer in BeginTx. It is separate even for a read-only config
+	// so the policy never restricts the connection's own Query and Exec.
+	ro, err := sql.Open("sqlite", roDSN(path))
+	if err != nil {
+		_ = sdb.Close()
+		return nil, fmt.Errorf("sqlite: %w", err)
 	}
+	ro.SetMaxOpenConns(1)
+	c := &Conn{db: sdb, ro: ro, readOnly: cfg.ReadOnly}
 	if err := c.init(ctx, path); err != nil {
 		_ = c.Close()
 		return nil, err
@@ -81,10 +78,48 @@ func dsn(path string, readOnly bool) string {
 	return "file:" + (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath() + "?" + q.Encode()
 }
 
+// roBusyTimeoutMS is how long a table read waits for a lock held by a commit on the write
+// handle (or another process) before failing with "database is locked".
+const roBusyTimeoutMS = 5000
+
+// roDSN is the read-only DSN of the handle that serves read-only transactions.
+func roDSN(path string) string {
+	return dsn(path, true) + "&_pragma=" + url.QueryEscape(fmt.Sprintf("busy_timeout(%d)", roBusyTimeoutMS))
+}
+
+// readOnlyPolicy is the authorizer of the read-only transaction handle. modernc runs every
+// statement of a multi-statement text, and mode=ro covers only the main file: ATTACH opens
+// files with the connection's read-write|create flags, and PRAGMA or CREATE TEMP change state
+// that outlives the transaction on the pooled connection. The engine therefore refuses, at
+// prepare time, everything but reading: SELECT, column reads, functions, recursive CTEs,
+// BEGIN/COMMIT/ROLLBACK, and PRAGMA without a value (a query such as PRAGMA query_only).
+func readOnlyPolicy(action msqlite.AuthorizerActionCode, _, arg2, _, _ string) msqlite.AuthorizerReturnCode {
+	switch action {
+	case msqlite.AuthSelect, msqlite.AuthRead, msqlite.AuthFunction, msqlite.AuthRecursive, msqlite.AuthTransaction:
+		return msqlite.AuthorizerOK
+	case msqlite.AuthPragma:
+		if arg2 == "" {
+			return msqlite.AuthorizerOK
+		}
+	}
+	return msqlite.AuthorizerDeny
+}
+
+// restrict installs readOnlyPolicy on the physical connection behind pinned.
+func restrict(pinned *sql.Conn) error {
+	return pinned.Raw(func(dc any) error {
+		r, ok := dc.(msqlite.AuthorizerRegisterer)
+		if !ok {
+			return fmt.Errorf("sqlite: connection %T has no authorizer", dc)
+		}
+		return r.RegisterAuthorizer(readOnlyPolicy)
+	})
+}
+
 // Conn is an open SQLite file.
 type Conn struct {
 	db       *sql.DB
-	ro       *sql.DB // mode=ro handle for read-only transactions; db itself when readOnly
+	ro       *sql.DB // mode=ro handle for read-only transactions, restricted by readOnlyPolicy
 	readOnly bool
 	info     db.ServerInfo
 }
@@ -123,8 +158,8 @@ func (c *Conn) Exec(ctx context.Context, query string, args ...any) (db.ExecResu
 
 // BeginTx starts a transaction on a pinned connection. The engine ignores
 // sql.TxOptions.ReadOnly and runs every statement of a multi-statement text, so a read-only
-// transaction runs on the mode=ro handle, where the file itself is opened read-only and no
-// PRAGMA or COMMIT in the text can write. A read-only connection is that handle already.
+// transaction runs on the mode=ro handle with readOnlyPolicy installed: the engine refuses any
+// write, ATTACH, PRAGMA assignment or temp object in the text before running it.
 func (c *Conn) BeginTx(ctx context.Context, readOnly bool) (db.Tx, error) {
 	handle := c.db
 	if readOnly {
@@ -133,6 +168,12 @@ func (c *Conn) BeginTx(ctx context.Context, readOnly bool) (db.Tx, error) {
 	pinned, err := handle.Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: %w", err)
+	}
+	if readOnly {
+		if err := restrict(pinned); err != nil {
+			_ = pinned.Close()
+			return nil, fmt.Errorf("sqlite: %w", err)
+		}
 	}
 	t, err := pinned.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly || c.readOnly})
 	if err != nil {
@@ -151,10 +192,8 @@ func (c *Conn) ServerInfo() db.ServerInfo { return c.info }
 // Close closes the file (both handles).
 func (c *Conn) Close() error {
 	err := c.db.Close()
-	if c.ro != c.db {
-		if rerr := c.ro.Close(); rerr != nil && err == nil {
-			err = rerr
-		}
+	if rerr := c.ro.Close(); rerr != nil && err == nil {
+		err = rerr
 	}
 	return err
 }
