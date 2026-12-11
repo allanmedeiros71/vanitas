@@ -57,6 +57,16 @@ func init() {
 		sc.Step(`^I ask the MariaDB 11 introspector for the DDL of "([^"]*)"$`, func(q string) error {
 			return ask("mysql", dbtest.MariaDB(w.t), q)
 		})
+		sc.Step(`^the PostgreSQL statement "((?:[^"\\]|\\.)*)" was run$`, func(sql string) error {
+			ctx := context.Background()
+			c, err := serverConn(ctx, "postgres", dbtest.Postgres(w.t))
+			if err != nil {
+				return err
+			}
+			defer func() { _ = c.Close() }()
+			_, err = c.Exec(ctx, unescape(sql))
+			return err
+		})
 		sc.Step(`^running the DDL with "public" replaced by a new schema "scratch" succeeds$`, func() error {
 			ctx := context.Background()
 			if _, err := pgConn.Exec(ctx, "DROP SCHEMA IF EXISTS "+scratchSchema+" CASCADE"); err != nil {
