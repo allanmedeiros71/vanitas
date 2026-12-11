@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/allanmedeiros71/vanitas/internal/db"
+	"github.com/allanmedeiros71/vanitas/internal/db/dialect"
 )
 
 // introspector reads information_schema. Every name travels as a placeholder (S-02-09). A MySQL
@@ -285,6 +286,55 @@ func (in introspector) Constraints(ctx context.Context, ref db.ObjectRef) ([]db.
 		}
 	}
 	return out, err
+}
+
+// definerRE matches the owner clause SHOW CREATE VIEW prints, with the space that follows it.
+var definerRE = regexp.MustCompile("DEFINER=`(?:[^`]|``)*`@`(?:[^`]|``)*` ")
+
+// stripDefiner removes the owner clause from a view statement.
+func stripDefiner(stmt string) string { return definerRE.ReplaceAllString(stmt, "") }
+
+// DDL returns SHOW CREATE TABLE or SHOW CREATE VIEW of the object, without the view's DEFINER.
+func (in introspector) DDL(ctx context.Context, ref db.ObjectRef) (string, error) {
+	var tableType string
+	err := in.each(ctx, `SELECT TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+		func(r *sql.Rows) error { return r.Scan(&tableType) }, ref.Database, ref.Name)
+	if err != nil {
+		return "", err
+	}
+	kind, ok := tableKinds[tableType]
+	if !ok || (kind != db.ObjectTable && kind != db.ObjectView) {
+		return "", fmt.Errorf("mysql: %w: %s", db.ErrObjectNotFound, ref)
+	}
+	q := dialect.MySQL().QuoteIdent
+	show := "SHOW CREATE TABLE "
+	if kind == db.ObjectView {
+		show = "SHOW CREATE VIEW "
+	}
+	var stmt string
+	err = in.each(ctx, show+q(ref.Database)+"."+q(ref.Name), func(r *sql.Rows) error {
+		cols, err := r.Columns()
+		if err != nil {
+			return err
+		}
+		vals := make([]sql.RawBytes, len(cols))
+		dest := make([]any, len(cols))
+		for i := range vals {
+			dest[i] = &vals[i]
+		}
+		if err := r.Scan(dest...); err != nil {
+			return err
+		}
+		stmt = string(vals[1])
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if kind == db.ObjectView {
+		stmt = stripDefiner(stmt)
+	}
+	return stmt + ";", nil
 }
 
 // EstimatedRowCount returns TABLES.TABLE_ROWS; known is false when the server has no estimate.
