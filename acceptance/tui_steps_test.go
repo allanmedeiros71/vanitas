@@ -2,6 +2,7 @@ package acceptance
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -11,7 +12,14 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/cucumber/godog"
+
+	"github.com/allanmedeiros71/vanitas/internal/app"
+	"github.com/allanmedeiros71/vanitas/internal/cli"
+	"github.com/allanmedeiros71/vanitas/internal/clipboard"
+	"github.com/allanmedeiros71/vanitas/internal/config"
+	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
 // explorerW is the width of the explorer column at 120 columns.
@@ -25,6 +33,7 @@ type tuiWorld struct {
 	sessionWorld
 	lastPress time.Duration   // wall time of the last "I press" (the harness runs commands inside it)
 	keystroke []time.Duration // wall time of each keystroke of "measuring each keystroke"
+	clip      *fakeClipboard  // the fake system clipboard, nil when the scenario has none
 }
 
 // press records how long the key took, commands included.
@@ -500,6 +509,177 @@ func (w *tuiWorld) sqliteTableHolding(file, table, column, values string) error 
 	return nil
 }
 
+// fakeClipboard stands for the system clipboard: it keeps the last text, or fails.
+type fakeClipboard struct {
+	last string
+	fail bool
+}
+
+func (f *fakeClipboard) WriteAll(text string) error {
+	if f.fail {
+		return errors.New("no clipboard")
+	}
+	f.last = text
+	return nil
+}
+
+func (w *tuiWorld) workingClipboard() { w.clip = &fakeClipboard{} }
+
+func (w *tuiWorld) brokenClipboard() { w.clip = &fakeClipboard{fail: true} }
+
+// startPath starts the app like sessionWorld does, with the world's fake clipboard installed
+// after cli.Prepare.
+func (w *tuiWorld) startPath(file string) error {
+	opts, closeLogs, err := cli.Prepare(config.PathsIn(w.dir), []string{filepath.Join(w.dir, file)}, w.getenv)
+	if err != nil {
+		return err
+	}
+	opts.Start.Picker = false
+	if w.clip != nil {
+		opts.Clipboard = clipboard.Copier{System: w.clip}
+	}
+	w.opts, w.closeLogs = opts, closeLogs
+	w.model = app.New(opts)
+	w.started = true
+	if err := w.send(tea.WindowSizeMsg{Width: w.width, Height: w.height}); err != nil {
+		return err
+	}
+	w.pending = w.model.Init()
+	return nil
+}
+
+var cellPlaceholders = strings.NewReplacer("<empty string>", "", "<ESC>", "\x1b", "<BEL>", "\x07", "<LF>", "\n")
+
+func (w *tuiWorld) sqliteTableWithRows(file, table, defs string, rows *godog.Table) error {
+	sdb, err := w.openSQLite(file)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = sdb.Close() }()
+	if _, err := sdb.Exec("CREATE TABLE " + quoteIdent(table) + " (" + defs + ")"); err != nil {
+		return err
+	}
+	header := rows.Rows[0].Cells
+	names := make([]string, len(header))
+	marks := make([]string, len(header))
+	for i, c := range header {
+		names[i], marks[i] = quoteIdent(strings.TrimSpace(c.Value)), "?"
+	}
+	insert := "INSERT INTO " + quoteIdent(table) + " (" + strings.Join(names, ", ") + ") VALUES (" + strings.Join(marks, ", ") + ")"
+	for _, r := range rows.Rows[1:] {
+		args := make([]any, len(r.Cells))
+		for i, c := range r.Cells {
+			if v := strings.TrimRight(c.Value, " "); v != "<NULL>" {
+				args[i] = cellPlaceholders.Replace(v)
+			}
+		}
+		if _, err := sdb.Exec(insert, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *tuiWorld) gridCellIsNull(n int, want, quoted string) error {
+	if err := w.gridCellShows(n, want, quoted); err != nil {
+		return err
+	}
+	snap, _ := w.model.GridSnapshot()
+	if !snap.Rows[n-1][slices.Index(snap.Columns, unescape(quoted[1:len(quoted)-1]))].Null {
+		return fmt.Errorf("row %d column %s is not in the null style", n, quoted)
+	}
+	return nil
+}
+
+func (w *tuiWorld) currentCellIs(n int, quoted string) error {
+	snap, ok := w.model.GridSnapshot()
+	if !ok {
+		return fmt.Errorf("no table tab is open:\n%s", w.screen())
+	}
+	col := unescape(quoted)
+	if snap.Row != n-1 || snap.Col >= len(snap.Columns) || snap.Columns[snap.Col] != col {
+		return fmt.Errorf("the current cell is row %d, column %q, want row %d, column %q", snap.Row+1, snap.Columns[snap.Col], n, col)
+	}
+	return nil
+}
+
+func (w *tuiWorld) currentCellMovedHalf(col string) error {
+	snap, ok := w.model.GridSnapshot()
+	if !ok {
+		return fmt.Errorf("no table tab is open:\n%s", w.screen())
+	}
+	return w.currentCellIs(1+snap.VisibleRows/2, col)
+}
+
+func (w *tuiWorld) headerShows(col string) error {
+	snap, ok := w.model.GridSnapshot()
+	if !ok || len(snap.Rows) == 0 {
+		return fmt.Errorf("no grid to show:\n%s", w.screen())
+	}
+	lines := strings.Split(w.screen(), "\n")
+	for i, line := range lines {
+		// the header is the line right above the first data row
+		if i+1 < len(lines) && strings.Contains(lines[i+1], snap.Rows[0][snap.FirstCol].Text) && strings.Contains(line, col) {
+			return nil
+		}
+	}
+	return fmt.Errorf("the grid header does not show %q:\n%s", col, w.screen())
+}
+
+func (w *tuiWorld) firstColumnIsNot(col string) error {
+	snap, ok := w.model.GridSnapshot()
+	if !ok {
+		return fmt.Errorf("no table tab is open:\n%s", w.screen())
+	}
+	if snap.Columns[snap.FirstCol] == col {
+		return fmt.Errorf("the first visible column is %q", col)
+	}
+	return nil
+}
+
+func (w *tuiWorld) cellViewShowsNull() error {
+	st := theme.NewStyles(w.opts.Theme, w.opts.NoColor)
+	if want := st.Null.Render("NULL"); !strings.Contains(w.model.View().Content, want) {
+		return fmt.Errorf("the cell view does not show NULL in the null style:\n%s", w.screen())
+	}
+	return nil
+}
+
+func (w *tuiWorld) clipboardContains(text string) error {
+	want := strings.ReplaceAll(unescape(text), `\t`, "\t")
+	if w.clip == nil || !strings.Contains(w.clip.last, want) {
+		return fmt.Errorf("the clipboard does not contain %q", want)
+	}
+	return nil
+}
+
+func (w *tuiWorld) terminalGotOSC52(text string) error {
+	if want := ansi.SetSystemClipboard(unescape(text)); !slices.Contains(w.raw, want) {
+		return fmt.Errorf("the terminal received %q, want %q", w.raw, want)
+	}
+	return nil
+}
+
+var hexEscapeRE = regexp.MustCompile(`\\x([0-9a-fA-F]{2})`)
+
+func (w *tuiWorld) outputLacks(s string) error {
+	bad := hexEscapeRE.ReplaceAllStringFunc(s, func(m string) string {
+		n, _ := strconv.ParseUint(m[2:], 16, 8)
+		return string([]byte{byte(n)})
+	})
+	if strings.Contains(w.model.View().Content, bad) {
+		return fmt.Errorf("the screen output contains %q", bad)
+	}
+	for _, p := range w.raw {
+		if strings.Contains(p, bad) {
+			return fmt.Errorf("a raw terminal write contains %q", bad)
+		}
+	}
+	return nil
+}
+
+func (w *tuiWorld) debugLogEnabled() { w.setVar("VANITAS_LOG", "debug") }
+
 // registerTUISteps adds the steps every phase 3 TUI feature shares.
 func registerTUISteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	text := `"((?:[^"\\]|\\.)*)"`
@@ -540,6 +720,20 @@ func registerTUISteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	sc.Step(`^the SQLite statistics of "([^"]*)" say "([^"]*)" has (\d+) rows$`, w.statisticsSay)
 	sc.Step(`^the SQLite file "([^"]*)" still has (\d+) rows in "([^"]*)"$`, w.sqliteStillHas)
 	sc.Step(`^the SQLite file "([^"]*)" has a table "([^"]*)" with the column '([^']*)' holding ([\d, ]+)$`, w.sqliteTableHolding)
+	sc.Step(`^a working clipboard$`, w.workingClipboard)
+	sc.Step(`^the system clipboard is unavailable$`, w.brokenClipboard)
+	sc.Step(`^a SQLite database "([^"]*)" with the table "([^"]*)" \((.*)\) holding:$`, w.sqliteTableWithRows)
+	sc.Step(`^row (\d+) of the grid shows `+text+` in column ("(?:[^"\\]|\\.)*") in the null style$`, w.gridCellIsNull)
+	sc.Step(`^the current cell is row (\d+), column "([^"]*)"$`, w.currentCellIs)
+	sc.Step(`^the current cell moved down by half the visible grid rows, column "([^"]*)"$`, w.currentCellMovedHalf)
+	sc.Step(`^the grid header shows "([^"]*)"$`, w.headerShows)
+	sc.Step(`^the first visible grid column is not "([^"]*)"$`, w.firstColumnIsNot)
+	sc.Step(`^the cell view shows "NULL" in the null style$`, w.cellViewShowsNull)
+	sc.Step(`^the clipboard contains `+text+`$`, w.clipboardContains)
+	sc.Step(`^the terminal received an OSC 52 copy of `+text+`$`, w.terminalGotOSC52)
+	sc.Step(`^the output written to the terminal contains no `+text+`$`, w.outputLacks)
+	sc.Step(`^the debug log is enabled$`, w.debugLogEnabled)
+	sc.Step(`^the debug log does not contain `+text+`$`, func(s string) error { return w.logLacks(unescape(s)) })
 	for _, add := range tuiSteps {
 		add(sc, w)
 	}
