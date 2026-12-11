@@ -17,6 +17,9 @@ var ErrUnknownDriver = errors.New("unknown driver")
 // ErrAuth is wrapped by drivers (with %w) when authentication fails.
 var ErrAuth = errors.New("authentication failed")
 
+// ErrObjectNotFound is wrapped by drivers (with %w) when a reference names no table or view.
+var ErrObjectNotFound = errors.New("object not found")
+
 // Driver opens connections to one kind of database.
 type Driver interface {
 	// Name is "postgres", "mysql" or "sqlite".
@@ -85,6 +88,8 @@ type Introspector interface {
 	Constraints(ctx context.Context, ref ObjectRef) ([]Constraint, error)
 	// EstimatedRowCount returns the planner's estimate; known is false when unavailable.
 	EstimatedRowCount(ctx context.Context, ref ObjectRef) (count int64, known bool, err error)
+	// DDL returns the statements that recreate the table or view (and its indexes).
+	DDL(ctx context.Context, ref ObjectRef) (string, error)
 }
 
 var (
