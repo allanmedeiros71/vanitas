@@ -1,4 +1,4 @@
-vanitas ─ conn: $DIR/seed.db ─ db: seed.db                                                     
+vanitas ─ conn: $DIR/seed.db ─ db: seed.db                                                                              
 ╭─Explorer───────────────────╮No tabs open                                                                              
 │ ▾ main                     │╭─Editor─────────────────────────────────────────────────────────────────────────────────╮
 │   ▾ tables (5)             ││No query tab open                                                                       │
@@ -36,5 +36,5 @@ vanitas ─ conn: $DIR/seed.db ─ db: seed.db
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 ╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
-connected to $DIR/seed.db · SQLite <version>                                                   
+connected to $DIR/seed.db · SQLite <version>                                                                            
 enter open  l/h expand/collapse  / filter  R reload  ␣ menu  ? help                                                     
