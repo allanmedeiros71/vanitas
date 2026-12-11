@@ -166,7 +166,7 @@ func parseKey(s string) (tea.KeyPressMsg, error) {
 			return tea.KeyPressMsg{}, fmt.Errorf("unknown modifier in %q", s)
 		}
 	}
-	named := map[string]rune{"tab": tea.KeyTab, "esc": tea.KeyEscape, "enter": tea.KeyEnter, "f1": tea.KeyF1}
+	named := map[string]rune{"tab": tea.KeyTab, "esc": tea.KeyEscape, "enter": tea.KeyEnter, "f1": tea.KeyF1, "backspace": tea.KeyBackspace}
 	switch code, isNamed := named[base]; {
 	case base == "space":
 		k.Code, k.Text = tea.KeySpace, " "

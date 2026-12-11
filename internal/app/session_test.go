@@ -36,6 +36,12 @@ func (fakeIntro) Schemas(context.Context, string) ([]string, error) {
 
 func (fakeIntro) Objects(context.Context, string, string) ([]db.Object, error) { return nil, nil }
 
+func (fakeIntro) PrimaryKey(context.Context, db.ObjectRef) ([]string, error) { return nil, nil }
+
+func (fakeIntro) EstimatedRowCount(context.Context, db.ObjectRef) (int64, bool, error) {
+	return 0, false, nil
+}
+
 func (c *fakeConn) Close() error { c.closed.Add(1); return nil }
 
 // fakeDriver opens a fakeConn named after cfg.Name. Host "down" fails, host "auth" wants the

@@ -154,6 +154,9 @@ func (m Model) onTabMsg(msg tabletab.Msg) (Model, tea.Cmd) {
 	if i < 0 {
 		return m, nil
 	}
+	if _, ok := msg.(tabletab.PageMsg); ok {
+		m.status, m.statusKind = "", statusInfo // a message about the previous page is stale
+	}
 	return m.updateTab(i, msg)
 }
 
@@ -174,8 +177,24 @@ func (m Model) onTabStatus(msg tabletab.StatusMsg) Model {
 	return m
 }
 
-// onGridMsg handles what the grid asks for; sort and copy come with later tasks.
-func (m Model) onGridMsg(tea.Msg) (Model, tea.Cmd) { return m, nil }
+// onGridMsg handles what the grid asks for: a sort goes to the active tab; copy comes with a
+// later task.
+func (m Model) onGridMsg(msg tea.Msg) (Model, tea.Cmd) {
+	if _, ok := msg.(grid.SortMsg); ok && m.hasTab() {
+		return m.updateTab(m.activeTab, msg)
+	}
+	return m, nil
+}
+
+// Status returns the status line as shown and whether it is in the error style (read-only view
+// for tests).
+func (m Model) Status() (text string, isError bool) {
+	text = m.status
+	if m.hasTab() {
+		text = m.tabStatus()
+	}
+	return safe.Text(strings.Join(strings.Fields(text), " ")), m.statusKind == statusError
+}
 
 // tabKey sends a key of the main area to the active tab when it takes it, else to the tabs scope
 // and global.

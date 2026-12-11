@@ -8,7 +8,7 @@ import (
 )
 
 func TestTableTabFeature(t *testing.T) {
-	runFeatureTasks(t, "table_tab", []string{"@T-03-07"}, func(sc *godog.ScenarioContext) {
+	runFeature(t, "table_tab", func(sc *godog.ScenarioContext) {
 		w := &tuiWorld{}
 		sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
 			*w = tuiWorld{sessionWorld: sessionWorld{shellWorld: shellWorld{t: t}, env: map[string]string{}}}
