@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/cucumber/godog"
 )
 
@@ -18,6 +20,74 @@ var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 // tuiWorld is the session world with the steps shared by the phase 3 TUI features.
 type tuiWorld struct {
 	sessionWorld
+	lastPress time.Duration   // wall time of the last "I press" (the harness runs commands inside it)
+	keystroke []time.Duration // wall time of each keystroke of "measuring each keystroke"
+}
+
+// press records how long the key took, commands included.
+func (w *tuiWorld) press(s string) error {
+	start := time.Now()
+	err := w.sessionWorld.press(s)
+	w.lastPress = time.Since(start)
+	return err
+}
+
+func (w *tuiWorld) explorerFinishesWithin(seconds int) error {
+	start := time.Now()
+	if err := w.explorerFinishes(); err != nil {
+		return err
+	}
+	if took, limit := w.lastPress+time.Since(start), time.Duration(seconds)*time.Second; took > limit {
+		return fmt.Errorf("the explorer took %v to load, limit %v", took, limit)
+	}
+	return nil
+}
+
+// bigDatabase creates a SQLite file with count tables named like first, zero-padded to its width.
+func (w *tuiWorld) bigDatabase(file string, count int, first, _ string) error {
+	sdb, err := sql.Open("sqlite", filepath.Join(w.dir, file))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = sdb.Close() }()
+	tx, err := sdb.Begin()
+	if err != nil {
+		return err
+	}
+	digits := len(strings.TrimLeft(first, "t"))
+	for i := 1; i <= count; i++ {
+		if _, err := tx.Exec(fmt.Sprintf("CREATE TABLE t%0*d (id INTEGER PRIMARY KEY)", digits, i)); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (w *tuiWorld) typeMeasured(s string) error {
+	w.keystroke = nil
+	for _, r := range s {
+		start := time.Now()
+		if err := w.send(tea.KeyPressMsg{Code: r, Text: string(r)}); err != nil {
+			return err
+		}
+		_ = w.screen()
+		w.keystroke = append(w.keystroke, time.Since(start))
+	}
+	return nil
+}
+
+func (w *tuiWorld) keystrokesWithin(ms int) error {
+	if len(w.keystroke) == 0 {
+		return fmt.Errorf("no keystroke was measured")
+	}
+	limit := time.Duration(ms) * time.Millisecond
+	for i, d := range w.keystroke {
+		if d > limit {
+			return fmt.Errorf("keystroke %d took %v, limit %v (all: %v)", i+1, d, limit, w.keystroke)
+		}
+	}
+	return nil
 }
 
 // explorerLines are the explorer column of every screen line, without the panel border cells.
@@ -131,6 +201,10 @@ func registerTUISteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	sc.Step(`^I move the explorer cursor to `+text+`$`, w.moveCursorTo)
 	sc.Step(`^the explorer cursor is on `+text+`$`, w.cursorIsOn)
 	sc.Step(`^the explorer finishes loading$`, w.explorerFinishes)
+	sc.Step(`^the explorer finishes loading within (\d+) seconds?$`, w.explorerFinishesWithin)
+	sc.Step(`^a SQLite database "([^"]*)" with (\d+) tables named "([^"]*)" to "([^"]*)"$`, w.bigDatabase)
+	sc.Step(`^I type `+text+` measuring each keystroke$`, w.typeMeasured)
+	sc.Step(`^every keystroke was rendered within (\d+) milliseconds$`, w.keystrokesWithin)
 	sc.Step(`^another program creates the table `+text+` in `+text+`$`, w.otherProgramCreates)
 	for _, add := range tuiSteps {
 		add(sc, w)
