@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -181,6 +183,183 @@ func (w *tuiWorld) otherProgramCreates(table, file string) error {
 	return err
 }
 
+// lineInfo parses an explorer line: its label and whether it is a collapsed or expanded container.
+func lineInfo(line string) (label string, collapsed bool) {
+	s := strings.TrimSpace(strings.TrimPrefix(line, "›"))
+	switch {
+	case strings.HasPrefix(s, "▸ "):
+		collapsed = true
+		s = strings.TrimPrefix(s, "▸ ")
+	case strings.HasPrefix(s, "▾ "):
+		s = strings.TrimPrefix(s, "▾ ")
+	}
+	label, _, _ = strings.Cut(s, "  ")
+	return label, collapsed
+}
+
+var groupLabelRE = regexp.MustCompile(`^(tables|views|functions|procedures|sequences|triggers) \(`)
+
+// lineIndex finds the first explorer line from index from whose label satisfies match, stopping
+// at the next group when stopAtGroup is set (a group line at from itself does not stop it).
+func (w *tuiWorld) lineIndex(from int, stopAtGroup bool, match func(string) bool) (int, bool) {
+	lines := w.explorerLines()
+	for i := from; i < len(lines); i++ {
+		label, _ := lineInfo(lines[i])
+		if match(label) {
+			return i, true
+		}
+		if stopAtGroup && i > from && groupLabelRE.MatchString(label) {
+			return 0, false
+		}
+	}
+	return 0, false
+}
+
+// cursorToIndex moves the explorer cursor to the i-th visible line.
+func (w *tuiWorld) cursorToIndex(i int) error {
+	for _, k := range []string{"g", "g"} {
+		if err := w.press(k); err != nil {
+			return err
+		}
+	}
+	for range i {
+		if err := w.press("j"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// expandAt moves to the container at line i and expands it when it is collapsed.
+func (w *tuiWorld) expandAt(i int) error {
+	if err := w.cursorToIndex(i); err != nil {
+		return err
+	}
+	if _, collapsed := lineInfo(w.explorerLines()[i]); collapsed {
+		if err := w.press("l"); err != nil {
+			return err
+		}
+	}
+	return w.explorerFinishes()
+}
+
+// openFromGroup reloads the group that starts with prefix (searching from line from), expands
+// it and opens name when it is there. found is false when the group or the name is absent.
+func (w *tuiWorld) openFromGroup(from int, prefix, name string) (found bool, err error) {
+	g, ok := w.lineIndex(from, false, func(l string) bool { return strings.HasPrefix(l, prefix) })
+	if !ok {
+		return false, nil
+	}
+	if err := w.cursorToIndex(g); err != nil {
+		return false, err
+	}
+	if err := w.press("R"); err != nil {
+		return false, err
+	}
+	if err := w.explorerFinishes(); err != nil {
+		return false, err
+	}
+	if err := w.expandAt(g); err != nil {
+		return false, err
+	}
+	n, ok := w.lineIndex(g+1, true, func(l string) bool { return l == name })
+	if !ok {
+		return false, nil
+	}
+	if err := w.cursorToIndex(n); err != nil {
+		return false, err
+	}
+	return true, w.press("enter")
+}
+
+// openTable opens "[schema.]name" from the explorer: tables first, then views.
+func (w *tuiWorld) openTable(ref string) error {
+	schema, name, hasSchema := strings.Cut(ref, ".")
+	if !hasSchema {
+		schema, name = "", ref
+	}
+	if err := w.press("alt+1"); err != nil {
+		return err
+	}
+	from := 0
+	if schema != "" {
+		i, ok := w.lineIndex(0, false, func(l string) bool { return l == schema })
+		if !ok {
+			return fmt.Errorf("the explorer has no schema %q:\n%s", schema, w.screen())
+		}
+		if err := w.expandAt(i); err != nil {
+			return err
+		}
+		from = i + 1
+	}
+	for _, prefix := range []string{"tables (", "views ("} {
+		found, err := w.openFromGroup(from, prefix, name)
+		if err != nil || found {
+			return err
+		}
+	}
+	return fmt.Errorf("the explorer has no table or view %q:\n%s", ref, w.screen())
+}
+
+// mainAreaLoading reports whether the main area (right of the explorer) shows a loading line.
+func (w *tuiWorld) mainAreaLoading() bool {
+	for _, line := range strings.Split(w.screen(), "\n") {
+		if r := []rune(line); len(r) > explorerW && strings.Contains(string(r[explorerW:]), "Loading ") {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *tuiWorld) tableTabFinishes() error {
+	if err := w.finish(); err != nil {
+		return err
+	}
+	if w.mainAreaLoading() {
+		return fmt.Errorf("the table tab is still loading:\n%s", w.screen())
+	}
+	return nil
+}
+
+func (w *tuiWorld) gridCellShows(n int, want, quoted string) error {
+	col := unescape(quoted[1 : len(quoted)-1])
+	snap, ok := w.model.GridSnapshot()
+	if !ok {
+		return fmt.Errorf("no table tab is open:\n%s", w.screen())
+	}
+	c := slices.Index(snap.Columns, col)
+	if c < 0 || n < 1 || n > len(snap.Rows) {
+		return fmt.Errorf("no row %d or column %q in the grid (columns %v, %d rows)", n, col, snap.Columns, len(snap.Rows))
+	}
+	if got := snap.Rows[n-1][c].Text; got != unescape(want) {
+		return fmt.Errorf("row %d column %q shows %q, want %q", n, col, got, unescape(want))
+	}
+	return nil
+}
+
+func (w *tuiWorld) tabCount(n int) error {
+	if titles, _ := w.model.Tabs(); len(titles) != n {
+		return fmt.Errorf("the tab bar has %d tabs %v, want %d", len(titles), titles, n)
+	}
+	return nil
+}
+
+func (w *tuiWorld) activeTab(name string) error {
+	titles, active := w.model.Tabs()
+	if active < 0 || active >= len(titles) || titles[active] != name {
+		return fmt.Errorf("the active tab is %d of %v, want %q", active, titles, name)
+	}
+	return nil
+}
+
+func (w *tuiWorld) tabBarShows(text string) error {
+	lines := strings.Split(w.screen(), "\n")
+	if len(lines) < 2 || !strings.Contains(lines[1], unescape(text)) {
+		return fmt.Errorf("the tab bar line does not contain %q:\n%s", unescape(text), w.screen())
+	}
+	return nil
+}
+
 // registerTUISteps adds the steps every phase 3 TUI feature shares.
 func registerTUISteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	text := `"((?:[^"\\]|\\.)*)"`
@@ -189,7 +368,7 @@ func registerTUISteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	sc.Step(`^a terminal of (\d+)x(\d+)$`, w.terminal)
 	sc.Step(`^a settings file containing:$`, func(doc *godog.DocString) error { return w.settingsContains(doc.Content) })
 	sc.Step(`^I start vanitas with the path of the SQLite file "([^"]*)"$`, w.startPath)
-	sc.Step(`^the connection finishes$`, w.finish)
+	sc.Step(`^the (?:connection|disconnection) finishes$`, w.finish)
 	sc.Step(`^I press `+text+`$`, w.press)
 	sc.Step(`^I type `+text+`$`, w.typeText)
 	sc.Step(`^the screen shows `+text+`$`, w.showsText)
@@ -206,6 +385,13 @@ func registerTUISteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	sc.Step(`^I type `+text+` measuring each keystroke$`, w.typeMeasured)
 	sc.Step(`^every keystroke was rendered within (\d+) milliseconds$`, w.keystrokesWithin)
 	sc.Step(`^another program creates the table `+text+` in `+text+`$`, w.otherProgramCreates)
+	sc.Step(`^I open the table `+text+` from the explorer$`, w.openTable)
+	sc.Step(`^the table tab finishes loading$`, w.tableTabFinishes)
+	sc.Step(`^row (\d+) of the grid shows `+text+` in column ("(?:[^"\\]|\\.)*"|'[^']*')$`, w.gridCellShows)
+	sc.Step(`^I focus the main area$`, func() error { return w.press("alt+3") })
+	sc.Step(`^the tab bar shows (\d+) tabs$`, w.tabCount)
+	sc.Step(`^the active tab is `+text+`$`, w.activeTab)
+	sc.Step(`^the tab bar shows `+text+`$`, w.tabBarShows)
 	for _, add := range tuiSteps {
 		add(sc, w)
 	}

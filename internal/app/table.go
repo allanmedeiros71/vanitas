@@ -1,0 +1,323 @@
+package app
+
+import (
+	"maps"
+	"slices"
+	"strings"
+
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/allanmedeiros71/vanitas/internal/db"
+	"github.com/allanmedeiros71/vanitas/internal/keymap"
+	"github.com/allanmedeiros71/vanitas/internal/ui/explorer"
+	"github.com/allanmedeiros71/vanitas/internal/ui/grid"
+	"github.com/allanmedeiros71/vanitas/internal/ui/help"
+	"github.com/allanmedeiros71/vanitas/internal/ui/safe"
+	"github.com/allanmedeiros71/vanitas/internal/ui/tabletab"
+)
+
+// Action ids of the table and tabs scopes used by the footer and the key routing.
+const (
+	actWhere      = "where"
+	actNextPage   = "next_page"
+	actPrevPage   = "prev_page"
+	actCount      = "count"
+	actRecords    = "records"
+	actIndexes    = "indexes"
+	actCellView   = "cell_view"
+	actCopy       = "copy"
+	actSortAsc    = "sort_asc"
+	actSortDesc   = "sort_desc"
+	actPrevTab    = "prev_tab"
+	actNextTab    = "next_tab"
+	actFirstTab   = "first_tab"
+	actLastTab    = "last_tab"
+	actCloseTab   = "close_tab"
+	ellipsis      = "…"
+	tabsTitle     = "Table"
+	tabBarPadding = 2 // the spaces around a tab title
+)
+
+// tabHandlers are the keys of the main area that no tab captured: the tabs scope, then global.
+var tabHandlers = func() map[string]handler {
+	h := maps.Clone(globalHandlers)
+	h[actPrevTab] = func(m Model) (Model, tea.Cmd) { return m.selectTab(m.activeTab - 1), nil }
+	h[actNextTab] = func(m Model) (Model, tea.Cmd) { return m.selectTab(m.activeTab + 1), nil }
+	h[actFirstTab] = func(m Model) (Model, tea.Cmd) { return m.selectTab(0), nil }
+	h[actLastTab] = func(m Model) (Model, tea.Cmd) { return m.selectTab(len(m.tabs) - 1), nil }
+	h[actCloseTab] = func(m Model) (Model, tea.Cmd) { return m.closeTab(), nil }
+	return h
+}()
+
+// hasTab reports whether a table tab is active.
+func (m Model) hasTab() bool { return len(m.tabs) > 0 }
+
+// mainPanel is the panel the editor key reaches: the table tabs replace the editor placeholder.
+func (m Model) mainPanel() panel {
+	if m.hasTab() {
+		return panelResults
+	}
+	return panelEditor
+}
+
+// Tabs returns the titles of the open table tabs and the index of the active one (read-only view
+// for tests).
+func (m Model) Tabs() (titles []string, active int) { return m.tabTitles(), m.activeTab }
+
+// GridSnapshot returns the grid of the active table tab (read-only view for tests).
+func (m Model) GridSnapshot() (grid.Snapshot, bool) {
+	if !m.hasTab() {
+		return grid.Snapshot{}, false
+	}
+	return m.tabs[m.activeTab].Snapshot(), true
+}
+
+// tabTitles names the tabs: the object name, qualified by its schema when another tab has the
+// same name.
+func (m Model) tabTitles() []string {
+	count := map[string]int{}
+	for _, t := range m.tabs {
+		count[t.Object().Name]++
+	}
+	out := make([]string, len(m.tabs))
+	for i, t := range m.tabs {
+		o := t.Object()
+		title := o.Name
+		if count[o.Name] > 1 {
+			q := o.Schema
+			if q == "" {
+				q = o.Database
+			}
+			title = q + "." + o.Name
+		}
+		out[i] = safe.Text(title)
+	}
+	return out
+}
+
+// onOpen opens the table tab of an object, or focuses the tab that already shows it.
+func (m Model) onOpen(msg explorer.OpenMsg) (Model, tea.Cmd) {
+	if m.session.conn == nil {
+		return m, nil
+	}
+	m.focus = panelResults
+	m.status, m.statusKind = "", statusInfo
+	for i, t := range m.tabs {
+		o := t.Object()
+		if o.Database == msg.Object.Database && o.Schema == msg.Object.Schema && o.Name == msg.Object.Name {
+			m.activeTab = i
+			return m, nil
+		}
+	}
+	d, ok := db.Lookup(msg.Driver)
+	if !ok {
+		m.status, m.statusKind = "unknown driver "+msg.Driver, statusError
+		return m, nil
+	}
+	m.nextTabID++
+	tab := tabletab.New(tabletab.Config{
+		ID:       m.nextTabID,
+		Object:   msg.Object,
+		Conn:     m.session.conn,
+		Dialect:  d.Dialect(),
+		PageSize: m.opts.Settings.PageSize,
+		Grid:     grid.Options{MaxColumnWidth: m.opts.Settings.MaxColumnWidth, Zebra: m.opts.Settings.Zebra},
+		Styles:   m.st,
+		Registry: m.registry(),
+	})
+	m.tabs = append(slices.Clone(m.tabs), tab)
+	m.activeTab = len(m.tabs) - 1
+	return m, tab.Init()
+}
+
+// onTabMsg routes a message to the tab it names; an unknown tab (closed meanwhile) drops it.
+func (m Model) onTabMsg(msg tabletab.Msg) (Model, tea.Cmd) {
+	i := slices.IndexFunc(m.tabs, func(t tabletab.Model) bool { return t.ID() == msg.TabID() })
+	if i < 0 {
+		return m, nil
+	}
+	return m.updateTab(i, msg)
+}
+
+func (m Model) updateTab(i int, msg tea.Msg) (Model, tea.Cmd) {
+	tabs := slices.Clone(m.tabs)
+	var cmd tea.Cmd
+	tabs[i], cmd = tabs[i].Update(msg)
+	m.tabs = tabs
+	return m, cmd
+}
+
+// onTabStatus shows a short message of a tab in the status bar.
+func (m Model) onTabStatus(msg tabletab.StatusMsg) Model {
+	m.status, m.statusKind = msg.Text, statusInfo
+	if msg.Error {
+		m.statusKind = statusError
+	}
+	return m
+}
+
+// onGridMsg handles what the grid asks for; sort and copy come with later tasks.
+func (m Model) onGridMsg(tea.Msg) (Model, tea.Cmd) { return m, nil }
+
+// tabKey sends a key of the main area to the active tab when it takes it, else to the tabs scope
+// and global.
+func (m Model) tabKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	if m.tabs[m.activeTab].Captures(msg) {
+		return m.updateTab(m.activeTab, msg)
+	}
+	next, cmd := m.dispatch(msg, []keymap.Scope{keymap.ScopeTabs, keymap.ScopeGlobal}, tabHandlers)
+	return next.(Model), cmd
+}
+
+// selectTab activates tab i, without wrapping.
+func (m Model) selectTab(i int) Model {
+	m.activeTab = min(max(i, 0), len(m.tabs)-1)
+	return m
+}
+
+// closeTab closes the active tab; it never asks, there is nothing pending to lose.
+func (m Model) closeTab() Model {
+	i := m.activeTab
+	m.tabs[i].Close()
+	m.tabs = slices.Delete(slices.Clone(m.tabs), i, i+1)
+	m.activeTab = max(min(i, len(m.tabs)-1), 0)
+	return m
+}
+
+// closeTabs closes every table tab (disconnect, connection switch).
+func (m Model) closeTabs() Model {
+	for _, t := range m.tabs {
+		t.Close()
+	}
+	m.tabs, m.activeTab = nil, 0
+	return m
+}
+
+// onConnectedTabs closes the tabs of the old connection when a new one was opened.
+func (m Model) onConnectedTabs(msg connectResultMsg) (Model, tea.Cmd) {
+	if msg.err == nil {
+		m = m.closeTabs()
+	}
+	return m.onConnected(msg)
+}
+
+// tabBar is the line above the main panel: one segment per tab, the tabs farthest from the active
+// one replaced by an ellipsis when they do not fit.
+func (m Model) tabBar(width int) string {
+	titles := m.tabTitles()
+	widths := make([]int, len(titles))
+	for i, t := range titles {
+		widths[i] = lipgloss.Width(t) + tabBarPadding
+	}
+	n := len(titles)
+	fits := func(lo, hi int) bool {
+		total := 0
+		for _, w := range widths[lo : hi+1] {
+			total += w
+		}
+		if lo > 0 {
+			total++
+		}
+		if hi < n-1 {
+			total++
+		}
+		return total <= width
+	}
+	lo, hi := m.activeTab, m.activeTab
+	for moved := true; moved; {
+		moved = false
+		if lo > 0 && fits(lo-1, hi) {
+			lo--
+			moved = true
+		}
+		if hi < n-1 && fits(lo, hi+1) {
+			hi++
+			moved = true
+		}
+	}
+	var b strings.Builder
+	if lo > 0 {
+		b.WriteString(m.st.Muted.Render(ellipsis))
+	}
+	for i := lo; i <= hi; i++ {
+		style := m.st.TabInactive
+		if i == m.activeTab {
+			style = m.st.TabActive
+		}
+		b.WriteString(style.Render(" " + titles[i] + " "))
+	}
+	if hi < n-1 {
+		b.WriteString(m.st.Muted.Render(ellipsis))
+	}
+	return fitLine(b.String(), width)
+}
+
+// tabStatus is the status bar with an active tab: the short message, then the tab's segments.
+func (m Model) tabStatus() string {
+	var parts []string
+	if m.status != "" {
+		parts = append(parts, m.status)
+	}
+	parts = append(parts, m.tabs[m.activeTab].StatusSegments()...)
+	return strings.Join(parts, " · ")
+}
+
+// keyOf returns the shortest key of an action and its description.
+func keyOf(reg *keymap.Registry, scope keymap.Scope, id string) (k, desc string) {
+	for _, a := range reg.Actions(scope) {
+		if a.ID != id || len(a.Keys) == 0 {
+			continue
+		}
+		best := a.Keys[0]
+		for _, c := range a.Keys {
+			if len(c) < len(best) {
+				best = c
+			}
+		}
+		return keymap.DisplayKey(best), a.Desc
+	}
+	return "", ""
+}
+
+// tableFooter lists the keys of a focused table tab from the registry.
+func (m Model) tableFooter() []key.Binding {
+	reg := m.registry()
+	var out []key.Binding
+	add := func(k, d string) {
+		if k != "" {
+			out = append(out, key.NewBinding(key.WithHelp(k, d)))
+		}
+	}
+	pair := func(scope keymap.Scope, a, b, sep, desc string) {
+		ka, _ := keyOf(reg, scope, a)
+		kb, _ := keyOf(reg, scope, b)
+		if ka != "" && kb != "" {
+			add(ka+sep+kb, desc)
+		}
+	}
+	add(keyOf(reg, keymap.ScopeTable, actWhere))
+	pair(keymap.ScopeGrid, actSortAsc, actSortDesc, "/", "sort")
+	pair(keymap.ScopeTable, actNextPage, actPrevPage, "/", "page")
+	add(keyOf(reg, keymap.ScopeTable, actCount))
+	add(keyOf(reg, keymap.ScopeGrid, actCellView))
+	add(keyOf(reg, keymap.ScopeGrid, actCopy))
+	pair(keymap.ScopeTable, actRecords, actIndexes, "-", "views")
+	add(keyOf(reg, keymap.ScopeGlobal, actHelp))
+	return out
+}
+
+func (m Model) tableFooterLine() string {
+	return help.RenderFooter(m.tableFooter(), m.width, m.st)
+}
+
+// tableHelp is the help of a focused table tab: its title and sections.
+func (m Model) tableHelp(reg *keymap.Registry) (string, []help.Section) {
+	return tabsTitle, []help.Section{
+		{Title: "Table", Bindings: toBindings(reg.Bindings(keymap.ScopeTable))},
+		{Title: "Results", Bindings: toBindings(reg.Bindings(keymap.ScopeGrid))},
+		{Title: "Tabs", Bindings: toBindings(reg.Bindings(keymap.ScopeTabs))},
+		{Title: "Global", Bindings: toBindings(reg.Bindings(keymap.ScopeGlobal))},
+	}
+}

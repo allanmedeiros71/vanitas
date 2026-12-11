@@ -15,10 +15,12 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/ui/confirm"
 	"github.com/allanmedeiros71/vanitas/internal/ui/connpicker"
 	"github.com/allanmedeiros71/vanitas/internal/ui/explorer"
+	"github.com/allanmedeiros71/vanitas/internal/ui/grid"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
 	"github.com/allanmedeiros71/vanitas/internal/ui/palette"
 	"github.com/allanmedeiros71/vanitas/internal/ui/prompt"
 	"github.com/allanmedeiros71/vanitas/internal/ui/safe"
+	"github.com/allanmedeiros71/vanitas/internal/ui/tabletab"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
@@ -91,6 +93,9 @@ type Model struct {
 	formOpen       bool // the connection form replaces the picker
 	explorer       explorer.Model
 	explorerGen    int // generation of the current explorer; messages of another are ignored
+	tabs           []tabletab.Model
+	activeTab      int
+	nextTabID      int
 }
 
 // New builds the root model from loaded options.
@@ -127,7 +132,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case settingsSavedMsg:
 		m = m.onSaved(msg)
 	case connectResultMsg:
-		return m.onConnected(msg)
+		return m.onConnectedTabs(msg)
+	case explorer.OpenMsg:
+		return m.onOpen(msg)
+	case tabletab.Msg:
+		return m.onTabMsg(msg)
+	case tabletab.StatusMsg:
+		m = m.onTabStatus(msg)
+	case grid.SortMsg, grid.CopyMsg:
+		return m.onGridMsg(msg)
 	case disconnectedMsg:
 		m = m.onDisconnected(msg)
 	case prompt.SubmittedMsg, prompt.CancelledMsg:
@@ -194,7 +207,11 @@ func (m Model) statusBar() string {
 		style = m.st.StatusSuccess
 	}
 	// a driver error may span several lines; the status bar is one line
-	oneLine := safe.Text(strings.Join(strings.Fields(m.status), " "))
+	text := m.status
+	if m.hasTab() {
+		text = m.tabStatus()
+	}
+	oneLine := safe.Text(strings.Join(strings.Fields(text), " "))
 	return fitLine(style.Render(ansi.Truncate(oneLine, m.width, "…")), m.width)
 }
 
@@ -217,6 +234,8 @@ func (m Model) footer() string {
 		scopes = []keymap.Scope{keymap.ScopeConnPicker, keymap.ScopeGlobal}
 	case m.focus == panelExplorer && m.session.conn != nil:
 		return help.RenderFooter(m.explorerFooter(), m.width, m.st)
+	case m.focus == panelResults && m.hasTab():
+		return m.tableFooterLine()
 	default:
 		scopes = []keymap.Scope{m.focusScope(), keymap.ScopeGlobal}
 	}
