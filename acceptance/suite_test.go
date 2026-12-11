@@ -43,7 +43,6 @@ func TestTagFilter(t *testing.T) {
 	}
 }
 
-// runFeature runs features/<name>.feature in strict mode.
 // taskTagFilter restricts base to the scenarios tagged with one of tasks. godog tag filters use
 // "&&" for AND and "," for OR (lowest precedence, no parentheses), so each task tag is ANDed
 // with base and the results are ORed. No tasks means no restriction.
@@ -107,6 +106,55 @@ func runFeatureTasks(t *testing.T, name string, tasks []string, init func(*godog
 	}
 }
 
+// exceptTagFilter excludes the scenarios tagged with any of tasks from base (godog: "~@tag").
+func exceptTagFilter(base string, tasks []string) string {
+	terms := make([]string, 0, len(tasks)+1)
+	if base != "" {
+		terms = append(terms, base)
+	}
+	for _, task := range tasks {
+		terms = append(terms, "~"+task)
+	}
+	return strings.Join(terms, " && ")
+}
+
+func TestExceptTagFilter(t *testing.T) {
+	for _, tc := range []struct {
+		base  string
+		tasks []string
+		want  string
+	}{
+		{"~@integration", []string{"@T-03-04"}, "~@integration && ~@T-03-04"},
+		{"", []string{"@T-03-04"}, "~@T-03-04"},
+		{"", []string{"@T-03-04", "@T-03-05"}, "~@T-03-04 && ~@T-03-05"},
+		{"~@integration", nil, "~@integration"},
+		{"", nil, ""},
+	} {
+		if got := exceptTagFilter(tc.base, tc.tasks); got != tc.want {
+			t.Errorf("exceptTagFilter(%q, %v) = %q, want %q", tc.base, tc.tasks, got, tc.want)
+		}
+	}
+}
+
+// runFeatureExcept is runFeature without the scenarios of tasks, which a later task implements.
+func runFeatureExcept(t *testing.T, name string, tasks []string, init func(*godog.ScenarioContext)) {
+	t.Helper()
+	suite := godog.TestSuite{
+		ScenarioInitializer: init,
+		Options: &godog.Options{
+			Format:   "pretty",
+			Paths:    []string{"features/" + name + ".feature"},
+			Strict:   true,
+			Tags:     exceptTagFilter(tagFilter(runtime.GOOS, integrationBuild), tasks),
+			TestingT: t,
+		},
+	}
+	if suite.Run() != 0 {
+		t.Fatalf("feature %s failed", name)
+	}
+}
+
+// runFeature runs features/<name>.feature in strict mode.
 func runFeature(t *testing.T, name string, init func(*godog.ScenarioContext)) {
 	t.Helper()
 	suite := godog.TestSuite{
