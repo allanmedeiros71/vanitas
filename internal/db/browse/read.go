@@ -53,12 +53,18 @@ func withCtx(ctx context.Context, err error) error {
 	return err
 }
 
+// filtered reports whether q carries a WHERE clause (a blank filter is dropped).
+func filtered(q Query) bool { return whereClause(q.Where) != "" }
+
 // ReadPage reads one page of q and returns its columns and at most q.Limit rows.
 func ReadPage(ctx context.Context, c db.Conn, d dialect.Dialect, q Query) ([]db.Column, [][]db.Value, error) {
 	var (
 		cols []db.Column
 		out  [][]db.Value
 	)
+	if q.Limit <= 0 || q.Offset < 0 {
+		return nil, nil, errors.New("browse: limit must be positive and offset not negative")
+	}
 	err := run(ctx, c, q, PageSQL(d, q), func(rows db.Rows) error {
 		cols = rows.Columns()
 		for len(out) < q.Limit {
@@ -76,7 +82,7 @@ func ReadPage(ctx context.Context, c db.Conn, d dialect.Dialect, q Query) ([]db.
 	if err != nil {
 		return nil, nil, err
 	}
-	slog.Debug("browse read", "object", q.Object.String(), "rows", len(out), "filtered", q.Where != "")
+	slog.Debug("browse read", "object", q.Object.String(), "rows", len(out), "filtered", filtered(q))
 	return cols, out, nil
 }
 
@@ -97,6 +103,6 @@ func Count(ctx context.Context, c db.Conn, d dialect.Dialect, q Query) (int64, e
 	if err != nil {
 		return 0, err
 	}
-	slog.Debug("browse read", "object", q.Object.String(), "rows", n, "filtered", q.Where != "")
+	slog.Debug("browse read", "object", q.Object.String(), "rows", n, "filtered", filtered(q))
 	return n, nil
 }
