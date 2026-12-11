@@ -338,26 +338,20 @@ func (in introspector) DDL(ctx context.Context, ref db.ObjectRef) (string, error
 		return "", err
 	}
 	var stmts []string
-	collect := func(r *sql.Rows) error {
+	// The table or view first (type 'index' sorts last), then its indexes by name.
+	err := in.each(ctx, `SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL
+		AND ((type IN ('table', 'view') AND name = ?1) OR (type = 'index' AND tbl_name = ?1))
+		ORDER BY type = 'index', name`, func(r *sql.Rows) error {
 		var s string
-		if err := r.Scan(&s); err != nil {
-			return err
-		}
+		err := r.Scan(&s)
 		stmts = append(stmts, s+";")
-		return nil
-	}
-	err := in.each(ctx, "SELECT sql FROM sqlite_schema WHERE type IN ('table', 'view') AND name = ? AND sql IS NOT NULL",
-		collect, ref.Name)
+		return err
+	}, ref.Name)
 	if err != nil {
 		return "", err
 	}
 	if len(stmts) == 0 {
 		return "", fmt.Errorf("sqlite: %w: %s", db.ErrObjectNotFound, ref)
-	}
-	err = in.each(ctx, "SELECT sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL ORDER BY name",
-		collect, ref.Name)
-	if err != nil {
-		return "", err
 	}
 	return strings.Join(stmts, "\n\n"), nil
 }

@@ -37,6 +37,15 @@ func TestDDL(t *testing.T) {
 	}
 }
 
+func TestDDLOnClosedConnection(t *testing.T) {
+	c := open(t, nil)
+	in := c.Introspector()
+	_ = c.Close()
+	if _, err := in.DDL(context.Background(), db.ObjectRef{Schema: "public", Name: "orders"}); err == nil {
+		t.Error("DDL on a closed connection succeeded")
+	}
+}
+
 func TestDDLWeirdTableRecreates(t *testing.T) {
 	ctx := context.Background()
 	c := open(t, nil)

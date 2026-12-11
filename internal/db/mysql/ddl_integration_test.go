@@ -11,6 +11,17 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/db"
 )
 
+func TestDDLOnClosedConnection(t *testing.T) {
+	eachServer(t, func(t *testing.T, s server) {
+		c := open(t, s, nil)
+		in := c.Introspector()
+		_ = c.Close()
+		if _, err := in.DDL(context.Background(), ref("app", "orders")); err == nil {
+			t.Error("DDL on a closed connection succeeded")
+		}
+	})
+}
+
 func TestDDL(t *testing.T) {
 	eachServer(t, func(t *testing.T, s server) {
 		ctx := context.Background()

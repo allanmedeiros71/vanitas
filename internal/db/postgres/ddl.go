@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -101,16 +102,10 @@ func (in introspector) DDL(ctx context.Context, ref db.ObjectRef) (string, error
 	if relkind == "v" || relkind == "m" {
 		return buildViewDDL(ref.Schema, ref.Name, relkind == "m", viewdef), nil
 	}
-	cols, err := in.ddlColumns(ctx, ref.Database, oid)
-	if err != nil {
-		return "", err
-	}
-	cons, err := in.ddlConstraints(ctx, ref.Database, oid)
-	if err != nil {
-		return "", err
-	}
-	indexes, err := in.ddlIndexes(ctx, ref.Database, oid)
-	if err != nil {
+	cols, colsErr := in.ddlColumns(ctx, ref.Database, oid)
+	cons, consErr := in.ddlConstraints(ctx, ref.Database, oid)
+	indexes, indexErr := in.ddlIndexes(ctx, ref.Database, oid)
+	if err := errors.Join(colsErr, consErr, indexErr); err != nil {
 		return "", err
 	}
 	return buildTableDDL(ref.Schema, ref.Name, cols, cons, indexes), nil
