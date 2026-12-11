@@ -161,7 +161,15 @@ var sqliteVersionRE = regexp.MustCompile(`SQLite 3\.\d+\.\d+ *`)
 // stable makes the screen independent of the machine: the scenario directory becomes $DIR and the
 // SQLite version a placeholder, padded so the column layout does not move.
 func (w *sessionWorld) stable(screen string) string {
-	screen = maskPath(screen, w.dir, string(filepath.Separator))
+	// the random length of the directory name moves the padding of the line that holds it
+	lines := strings.Split(screen, "\n")
+	for i, line := range lines {
+		if strings.Contains(line, w.dir) {
+			masked := maskPath(line, w.dir, string(filepath.Separator))
+			lines[i] = masked + strings.Repeat(" ", max(0, w.width-len([]rune(masked))))
+		}
+	}
+	screen = strings.Join(lines, "\n")
 	return sqliteVersionRE.ReplaceAllStringFunc(screen, func(m string) string {
 		const repl = "SQLite <version>"
 		return repl + strings.Repeat(" ", max(0, len(m)-len(repl)))

@@ -4,11 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	msqlite "modernc.org/sqlite"
 
 	"github.com/allanmedeiros71/vanitas/internal/db"
 )
@@ -44,6 +47,10 @@ func TestDSN(t *testing.T) {
 		if got := dsn(tc.path, tc.readOnly); got != tc.want {
 			t.Errorf("dsn(%q, %v) = %q, want %q", tc.path, tc.readOnly, got, tc.want)
 		}
+	}
+	want := "file:/tmp/a.db?_pragma=foreign_keys%281%29&_pragma=query_only%281%29&mode=ro&_pragma=busy_timeout%285000%29"
+	if got := roDSN("/tmp/a.db"); got != want {
+		t.Errorf("roDSN = %q, want %q", got, want)
 	}
 }
 
@@ -234,6 +241,217 @@ func TestTransactions(t *testing.T) {
 	cancel()
 	if _, err := c.BeginTx(cctx, false); !errors.Is(err, context.Canceled) {
 		t.Errorf("BeginTx with a cancelled context: %v, want context.Canceled", err)
+	}
+}
+
+func TestReadOnlyTransactionRefusesChainedWrites(t *testing.T) {
+	t.Parallel()
+	const breakout = "SELECT * FROM users WHERE (1=1); PRAGMA query_only = 0; DELETE FROM order_items; DELETE FROM users; COMMIT; SELECT (1\n) LIMIT 10"
+	for _, ro := range []bool{false, true} {
+		p := seedPath(t, "seed.db")
+		c := openPath(t, p, ro)
+		ctx := context.Background()
+		items := scalar(t, c, "SELECT count(*) FROM order_items")
+		tx, err := c.BeginTx(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, err := tx.Query(ctx, breakout); err == nil {
+			_ = r.Close()
+			t.Errorf("readOnly conn %v: chained writes in a read-only transaction succeeded", ro)
+		}
+		_ = tx.Rollback()
+		fresh := openPath(t, p, false)
+		if got := scalar(t, fresh, "SELECT count(*) FROM users"); got != "100" {
+			t.Errorf("readOnly conn %v: count(users) = %q after the breakout, want 100", ro, got)
+		}
+		if got := scalar(t, fresh, "SELECT count(*) FROM order_items"); got != items {
+			t.Errorf("readOnly conn %v: count(order_items) = %q after the breakout, want %s", ro, got, items)
+		}
+		if !ro {
+			if _, err := c.Exec(ctx, "INSERT INTO teams (id, name) VALUES (6, 'Team 6')"); err != nil {
+				t.Errorf("INSERT after the refused breakout: %v", err)
+			}
+		}
+	}
+}
+
+// attachTargets are the files an ATTACH chain tries to open writable: the open file itself, a
+// mode=rw URI of it, and a mode=rwc URI that would create a new file next to it.
+func attachTargets(p string) map[string]string {
+	dir := filepath.Dir(p)
+	return map[string]string{
+		"path":    p,
+		"rw URI":  "file:" + filepath.ToSlash(p) + "?mode=rw",
+		"rwc URI": "file:" + filepath.ToSlash(filepath.Join(dir, "created.db")) + "?mode=rwc",
+	}
+}
+
+// attachChains close the read-only transaction, turn query_only off, attach a target (%s) and
+// delete through the alias (S-03-01, review of attempt 2); "attach only" skips the PRAGMA, so
+// the ATTACH itself must be refused.
+var attachChains = map[string]string{
+	"full chain":  "SELECT * FROM users WHERE (1=1); COMMIT; PRAGMA query_only = 0; ATTACH '%s' AS w; DELETE FROM w.order_items; SELECT (1\n) LIMIT 10",
+	"attach only": "SELECT * FROM users WHERE (1=1); ATTACH '%s' AS w; DELETE FROM w.order_items; SELECT (1\n) LIMIT 10",
+}
+
+func TestReadOnlyTransactionRefusesAttach(t *testing.T) {
+	t.Parallel()
+	for _, ro := range []bool{false, true} {
+		for label, chain := range attachChains {
+			for _, name := range []string{"path", "rw URI", "rwc URI"} {
+				t.Run(fmt.Sprintf("readOnly=%v/%s/%s", ro, label, name), func(t *testing.T) {
+					t.Parallel()
+					p := seedPath(t, "seed.db")
+					target := strings.ReplaceAll(attachTargets(p)[name], "'", "''")
+					refuseChain(t, p, ro, fmt.Sprintf(chain, target))
+				})
+			}
+		}
+	}
+}
+
+func TestReadOnlyTransactionRefusesStateChanges(t *testing.T) {
+	t.Parallel()
+	for _, chain := range []string{
+		"SELECT 1; PRAGMA query_only = 0",
+		"SELECT 1; PRAGMA main.query_only = OFF",
+		"SELECT 1; CREATE TEMP TABLE leak(x)",
+		"SELECT 1; CREATE TEMP VIEW leak AS SELECT 1",
+		"SELECT 1; INSERT INTO teams (id, name) VALUES (6, 'Team 6')",
+	} {
+		t.Run(chain, func(t *testing.T) {
+			t.Parallel()
+			refuseChain(t, seedPath(t, "seed.db"), false, chain)
+		})
+	}
+}
+
+func TestReadOnlyTransactionStillReads(t *testing.T) {
+	t.Parallel()
+	c := openSeed(t, false)
+	ctx := context.Background()
+	tx, err := c.BeginTx(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for stmt, want := range map[string]string{
+		"SELECT count(*) FROM users WHERE upper(email) LIKE 'USER%'":                                       "100",
+		"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3) SELECT max(i) FROM n": "3",
+		"PRAGMA foreign_keys": "1",
+		"PRAGMA busy_timeout": "5000",
+	} {
+		if got := scalar(t, tx, stmt); got != want {
+			t.Errorf("%s = %q, want %s", stmt, got, want)
+		}
+	}
+}
+
+func TestReadOnlyPolicy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		action msqlite.AuthorizerActionCode
+		arg2   string
+		want   msqlite.AuthorizerReturnCode
+	}{
+		{msqlite.AuthSelect, "", msqlite.AuthorizerOK},
+		{msqlite.AuthRead, "id", msqlite.AuthorizerOK},
+		{msqlite.AuthFunction, "upper", msqlite.AuthorizerOK},
+		{msqlite.AuthRecursive, "", msqlite.AuthorizerOK},
+		{msqlite.AuthTransaction, "", msqlite.AuthorizerOK},
+		{msqlite.AuthPragma, "", msqlite.AuthorizerOK},
+		{msqlite.AuthPragma, "0", msqlite.AuthorizerDeny},
+		{msqlite.AuthAttach, "", msqlite.AuthorizerDeny},
+		{msqlite.AuthDetach, "", msqlite.AuthorizerDeny},
+		{msqlite.AuthInsert, "", msqlite.AuthorizerDeny},
+		{msqlite.AuthUpdate, "name", msqlite.AuthorizerDeny},
+		{msqlite.AuthDelete, "", msqlite.AuthorizerDeny},
+		{msqlite.AuthCreateTempTable, "", msqlite.AuthorizerDeny},
+		{msqlite.AuthSavepoint, "x", msqlite.AuthorizerDeny},
+	} {
+		if got := readOnlyPolicy(tc.action, "", tc.arg2, "", ""); got != tc.want {
+			t.Errorf("readOnlyPolicy(%d, arg2 %q) = %d, want %d", tc.action, tc.arg2, got, tc.want)
+		}
+	}
+}
+
+// refuseChain runs chain in a read-only transaction of a connection to p and checks that it
+// fails, wrote nothing, created no file and left no state for the next read-only transaction.
+func refuseChain(t *testing.T, p string, ro bool, chain string) {
+	t.Helper()
+	c := openPath(t, p, ro)
+	ctx := context.Background()
+	items := scalar(t, c, "SELECT count(*) FROM order_items")
+	tx, err := c.BeginTx(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := tx.Query(ctx, chain); err == nil {
+		_ = r.Close()
+		t.Error("chain in a read-only transaction succeeded")
+	} else if !strings.Contains(err.Error(), "not authorized") {
+		t.Errorf("chain error = %v, want the engine's not authorized", err)
+	}
+	_ = tx.Rollback()
+	fresh := openPath(t, p, false)
+	if got := scalar(t, fresh, "SELECT count(*) FROM order_items"); got != items {
+		t.Errorf("count(order_items) = %q after the chain, want %s", got, items)
+	}
+	if got := scalar(t, fresh, "SELECT count(*) FROM teams"); got != "5" {
+		t.Errorf("count(teams) = %q after the chain, want 5", got)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(p), "created.db")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the chain created a file: %v", err)
+	}
+	assertCleanReadOnlyTx(t, c)
+}
+
+// assertCleanReadOnlyTx checks that the next read-only transaction starts with query_only on,
+// no attached database and no write possible.
+func assertCleanReadOnlyTx(t *testing.T, c *Conn) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := c.BeginTx(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if got := scalar(t, tx, "SELECT query_only FROM pragma_query_only"); got != "1" {
+		t.Errorf("next read-only transaction has query_only = %s, want 1", got)
+	}
+	if got := scalar(t, tx, "SELECT count(*) FROM pragma_database_list WHERE name NOT IN ('main', 'temp')"); got != "0" {
+		t.Errorf("next read-only transaction has %s attached databases, want 0", got)
+	}
+	if got := scalar(t, tx, "SELECT count(*) FROM sqlite_temp_schema"); got != "0" {
+		t.Errorf("next read-only transaction sees %s temp objects, want 0", got)
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM order_items"); err == nil {
+		t.Error("DELETE in the next read-only transaction succeeded")
+	}
+}
+
+func TestReadWriteTransactionUsesWritableHandle(t *testing.T) {
+	t.Parallel()
+	c := openSeed(t, false)
+	ctx := context.Background()
+	tx, err := c.BeginTx(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM events WHERE kind = 'view'"); err != nil {
+		t.Errorf("DELETE in a read-write transaction: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = c.BeginTx(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if got := scalar(t, tx, "SELECT count(*) FROM events WHERE kind = 'view'"); got != "0" {
+		t.Errorf("read-only transaction sees %s view events after the commit, want 0", got)
 	}
 }
 

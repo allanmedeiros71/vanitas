@@ -9,14 +9,18 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/allanmedeiros71/vanitas/internal/clipboard"
 	"github.com/allanmedeiros71/vanitas/internal/config"
 	"github.com/allanmedeiros71/vanitas/internal/conn"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
 	"github.com/allanmedeiros71/vanitas/internal/ui/confirm"
 	"github.com/allanmedeiros71/vanitas/internal/ui/connpicker"
+	"github.com/allanmedeiros71/vanitas/internal/ui/explorer"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
 	"github.com/allanmedeiros71/vanitas/internal/ui/palette"
 	"github.com/allanmedeiros71/vanitas/internal/ui/prompt"
+	"github.com/allanmedeiros71/vanitas/internal/ui/safe"
+	"github.com/allanmedeiros71/vanitas/internal/ui/tabletab"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
@@ -33,7 +37,12 @@ type Options struct {
 	Resolver conn.Resolver
 	// Start is what the app does first; the zero value is the plain shell.
 	Start Start
+	// Clipboard copies the grid's text; the zero value uses OSC 52 only.
+	Clipboard clipboard.Copier
 }
+
+// copiedMsg reports a finished copy; what names the copied thing for the status line.
+type copiedMsg struct{ what string }
 
 type panel int
 
@@ -87,6 +96,11 @@ type Model struct {
 	deleting       string // the connection the delete confirmation is for
 	form           connpicker.Form
 	formOpen       bool // the connection form replaces the picker
+	explorer       explorer.Model
+	explorerGen    int // generation of the current explorer; messages of another are ignored
+	tabs           []tabletab.Model
+	activeTab      int
+	nextTabID      int
 }
 
 // New builds the root model from loaded options.
@@ -123,7 +137,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case settingsSavedMsg:
 		m = m.onSaved(msg)
 	case connectResultMsg:
-		return m.onConnected(msg)
+		return m.onConnectedTabs(msg)
 	case disconnectedMsg:
 		m = m.onDisconnected(msg)
 	case prompt.SubmittedMsg, prompt.CancelledMsg:
@@ -144,6 +158,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m = m.onTested(msg)
 	case deletedMsg:
 		m = m.onDeleted(msg)
+	default:
+		// the table tabs' messages, then the explorer's own (loads, ticks); anything else is ignored
+		return m.onTableMsg(msg)
 	}
 	return m, nil
 }
@@ -187,7 +204,11 @@ func (m Model) statusBar() string {
 		style = m.st.StatusSuccess
 	}
 	// a driver error may span several lines; the status bar is one line
-	oneLine := strings.Join(strings.Fields(m.status), " ")
+	text := m.status
+	if m.hasTab() {
+		text = m.tabStatus()
+	}
+	oneLine := safe.Text(strings.Join(strings.Fields(text), " "))
 	return fitLine(style.Render(ansi.Truncate(oneLine, m.width, "…")), m.width)
 }
 
@@ -208,6 +229,8 @@ func (m Model) footer() string {
 		scopes = []keymap.Scope{keymap.ScopeConnForm}
 	case m.pickerOpen:
 		scopes = []keymap.Scope{keymap.ScopeConnPicker, keymap.ScopeGlobal}
+	case m.panelFooter() != nil:
+		return help.RenderFooter(m.panelFooter(), m.width, m.st)
 	default:
 		scopes = []keymap.Scope{m.focusScope(), keymap.ScopeGlobal}
 	}

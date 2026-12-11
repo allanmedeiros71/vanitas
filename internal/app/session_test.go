@@ -23,6 +23,25 @@ type fakeConn struct {
 
 func (c *fakeConn) ServerInfo() db.ServerInfo { return c.info }
 
+func (c *fakeConn) Introspector() db.Introspector { return fakeIntro{} }
+
+// fakeIntro serves a server with the database "app", the schema "public" and no objects.
+type fakeIntro struct{ db.Introspector }
+
+func (fakeIntro) Databases(context.Context) ([]string, error) { return []string{"app"}, nil }
+
+func (fakeIntro) Schemas(context.Context, string) ([]string, error) {
+	return []string{"public"}, nil
+}
+
+func (fakeIntro) Objects(context.Context, string, string) ([]db.Object, error) { return nil, nil }
+
+func (fakeIntro) PrimaryKey(context.Context, db.ObjectRef) ([]string, error) { return nil, nil }
+
+func (fakeIntro) EstimatedRowCount(context.Context, db.ObjectRef) (int64, bool, error) {
+	return 0, false, nil
+}
+
 func (c *fakeConn) Close() error { c.closed.Add(1); return nil }
 
 // fakeDriver opens a fakeConn named after cfg.Name. Host "down" fails, host "auth" wants the
@@ -142,8 +161,8 @@ func TestConnectedStatusAndExplorer(t *testing.T) {
 	if m.statusKind != statusSuccess {
 		t.Fatalf("status kind %v", m.statusKind)
 	}
-	if got := m.explorerBody(); got != "Fake 1.0" {
-		t.Fatalf("explorer body %q", got)
+	if s := screen(m); !strings.Contains(s, "▾ app") || !strings.Contains(s, "▸ public") || strings.Contains(s, "│Fake 1.0") {
+		t.Fatalf("explorer tree missing:\n%s", s)
 	}
 }
 

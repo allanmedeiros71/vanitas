@@ -56,20 +56,31 @@ func (m Model) body(g geometry) string {
 	if m.overlay == overlayPrompt {
 		return m.prompt.View(m.width, g.bodyH)
 	}
-	main := lipgloss.JoinVertical(lipgloss.Left,
-		fitLine(m.st.Muted.Render("No tabs open"), g.mainW),
-		m.st.RenderPanel("Editor", m.st.Muted.Render("No query tab open"), g.mainW, g.editorH, m.focus == panelEditor),
-		m.st.RenderPanel("Results", m.st.Muted.Render("No results"), g.mainW, g.resultsH, m.focus == panelResults),
-	)
-	out := main
+	out := m.mainArea(g)
 	if !m.explorerHidden {
-		explorer := m.st.RenderPanel("Explorer", m.st.Muted.Render(m.explorerBody()), g.explorerW, g.bodyH, m.focus == panelExplorer)
-		out = lipgloss.JoinHorizontal(lipgloss.Top, explorer, main)
+		explorer := m.st.RenderPanel("Explorer", m.explorerView(g.explorerW-2, g.bodyH-2), g.explorerW, g.bodyH, m.focus == panelExplorer)
+		out = lipgloss.JoinHorizontal(lipgloss.Top, explorer, out)
 	}
 	if m.overlay == overlayLeader {
 		out = overlayBottomRight(out, m.leader.View())
 	}
 	return out
+}
+
+// mainArea is the tab bar line and the panels: the active table tab, or the phase 1 placeholders.
+func (m Model) mainArea(g geometry) string {
+	results := m.focus == panelResults
+	if m.hasTab() {
+		return lipgloss.JoinVertical(lipgloss.Left,
+			m.tabBar(g.mainW),
+			m.st.RenderPanel("Results", m.tabs[m.activeTab].View(g.mainW-2, g.bodyH-3), g.mainW, g.bodyH-1, results),
+		)
+	}
+	return lipgloss.JoinVertical(lipgloss.Left,
+		fitLine(m.st.Muted.Render("No tabs open"), g.mainW),
+		m.st.RenderPanel("Editor", m.st.Muted.Render("No query tab open"), g.mainW, g.editorH, m.focus == panelEditor),
+		m.st.RenderPanel("Results", m.st.Muted.Render("No results"), g.mainW, g.resultsH, results),
+	)
 }
 
 // overlayBottomRight draws top over the bottom-right corner of base.

@@ -41,6 +41,7 @@ type shellWorld struct {
 	stderr    bytes.Buffer
 	exitCode  int
 	closeLogs func()
+	raw       []string // payloads of the tea.RawMsg the app asked to write to the terminal
 }
 
 func (w *shellWorld) setEnv(name, value string) {
@@ -141,6 +142,10 @@ func (w *shellWorld) run(cmd tea.Cmd) error {
 			}
 		}
 		return nil
+	case tea.RawMsg:
+		// what the program would write straight to the terminal
+		w.raw = append(w.raw, fmt.Sprint(msg.Msg))
+		return nil
 	default:
 		return w.send(msg)
 	}
@@ -166,7 +171,7 @@ func parseKey(s string) (tea.KeyPressMsg, error) {
 			return tea.KeyPressMsg{}, fmt.Errorf("unknown modifier in %q", s)
 		}
 	}
-	named := map[string]rune{"tab": tea.KeyTab, "esc": tea.KeyEscape, "enter": tea.KeyEnter, "f1": tea.KeyF1}
+	named := map[string]rune{"tab": tea.KeyTab, "esc": tea.KeyEscape, "enter": tea.KeyEnter, "f1": tea.KeyF1, "backspace": tea.KeyBackspace}
 	switch code, isNamed := named[base]; {
 	case base == "space":
 		k.Code, k.Text = tea.KeySpace, " "
