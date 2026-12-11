@@ -97,6 +97,20 @@ func (m Model) tabTitles() []string {
 	return out
 }
 
+// onTableMsg routes the messages of the table tabs: opening, their reads, their status and what
+// their grid asks for.
+func (m Model) onTableMsg(msg tea.Msg) (Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case explorer.OpenMsg:
+		return m.onOpen(msg)
+	case tabletab.Msg:
+		return m.onTabMsg(msg)
+	case tabletab.StatusMsg:
+		return m.onTabStatus(msg), nil
+	}
+	return m.onGridMsg(msg)
+}
+
 // onOpen opens the table tab of an object, or focuses the tab that already shows it.
 func (m Model) onOpen(msg explorer.OpenMsg) (Model, tea.Cmd) {
 	if m.session.conn == nil {
@@ -308,8 +322,16 @@ func (m Model) tableFooter() []key.Binding {
 	return out
 }
 
-func (m Model) tableFooterLine() string {
-	return help.RenderFooter(m.tableFooter(), m.width, m.st)
+// panelFooter is the footer of the focused panel when it has one of its own: the explorer
+// (connected) or a table tab; nil otherwise.
+func (m Model) panelFooter() []key.Binding {
+	switch {
+	case m.focus == panelExplorer && m.session.conn != nil:
+		return m.explorerFooter()
+	case m.focus == panelResults && m.hasTab():
+		return m.tableFooter()
+	}
+	return nil
 }
 
 // tableHelp is the help of a focused table tab: its title and sections.

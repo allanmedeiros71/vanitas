@@ -133,14 +133,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m = m.onSaved(msg)
 	case connectResultMsg:
 		return m.onConnectedTabs(msg)
-	case explorer.OpenMsg:
-		return m.onOpen(msg)
-	case tabletab.Msg:
-		return m.onTabMsg(msg)
-	case tabletab.StatusMsg:
-		m = m.onTabStatus(msg)
-	case grid.SortMsg, grid.CopyMsg:
-		return m.onGridMsg(msg)
+	case explorer.OpenMsg, tabletab.Msg, tabletab.StatusMsg, grid.SortMsg, grid.CopyMsg:
+		return m.onTableMsg(msg)
 	case disconnectedMsg:
 		m = m.onDisconnected(msg)
 	case prompt.SubmittedMsg, prompt.CancelledMsg:
@@ -232,10 +226,8 @@ func (m Model) footer() string {
 		scopes = []keymap.Scope{keymap.ScopeConnForm}
 	case m.pickerOpen:
 		scopes = []keymap.Scope{keymap.ScopeConnPicker, keymap.ScopeGlobal}
-	case m.focus == panelExplorer && m.session.conn != nil:
-		return help.RenderFooter(m.explorerFooter(), m.width, m.st)
-	case m.focus == panelResults && m.hasTab():
-		return m.tableFooterLine()
+	case m.panelFooter() != nil:
+		return help.RenderFooter(m.panelFooter(), m.width, m.st)
 	default:
 		scopes = []keymap.Scope{m.focusScope(), keymap.ScopeGlobal}
 	}
