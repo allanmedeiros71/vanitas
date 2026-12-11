@@ -109,4 +109,4 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-toolchain go1.27.3
+toolchain go1.27.5
