@@ -28,15 +28,17 @@ func openServer(t *testing.T, driver string, s dbtest.Server) db.Conn {
 	return c
 }
 
-// breakout closes the WHERE parenthesis itself, so the text is valid multi-statement SQL that
-// ends the read-only transaction and deletes in autocommit if the driver runs it all.
-const breakout = "1=1); COMMIT; DELETE FROM order_items; DELETE FROM users; COMMIT; SELECT (1"
-
-// noBreakout runs the balanced breakout through ReadPage and Count and checks that both fail
-// and users still has 100 rows.
-func noBreakout(t *testing.T, c db.Conn, d dialect.Dialect, users db.ObjectRef) {
+// noBreakout runs the balanced breakout (read_test.go) through ReadPage and Count and checks
+// that both fail and that a fresh connection still sees 100 users and every order_items row.
+func noBreakout(t *testing.T, c db.Conn, d dialect.Dialect, driver string, s dbtest.Server, users db.ObjectRef) {
 	t.Helper()
 	ctx := context.Background()
+	items := users
+	items.Name = "order_items"
+	before, err := browse.Count(ctx, c, d, browse.Query{Object: items})
+	if err != nil || before == 0 {
+		t.Fatalf("order_items before = %d, %v", before, err)
+	}
 	q := browse.Query{Object: users, Where: breakout, Limit: 5}
 	if _, _, err := browse.ReadPage(ctx, c, d, q); err == nil {
 		t.Error("ReadPage with a balanced breakout succeeded")
@@ -44,8 +46,12 @@ func noBreakout(t *testing.T, c db.Conn, d dialect.Dialect, users db.ObjectRef) 
 	if _, err := browse.Count(ctx, c, d, q); err == nil {
 		t.Error("Count with a balanced breakout succeeded")
 	}
-	if n, err := browse.Count(ctx, c, d, browse.Query{Object: users}); err != nil || n != 100 {
+	fresh := openServer(t, driver, s)
+	if n, err := browse.Count(ctx, fresh, d, browse.Query{Object: users}); err != nil || n != 100 {
 		t.Errorf("users count after breakout = %d, %v", n, err)
+	}
+	if n, err := browse.Count(ctx, fresh, d, browse.Query{Object: items}); err != nil || n != before {
+		t.Errorf("order_items count after breakout = %d, %v, want %d", n, err, before)
 	}
 }
 
@@ -69,7 +75,8 @@ func cell(t *testing.T, c db.Conn, sql string) []string {
 
 func TestPostgresReadOnlyAndOtherDatabase(t *testing.T) {
 	ctx := context.Background()
-	c := openServer(t, "postgres", dbtest.Postgres(t))
+	srv := dbtest.Postgres(t)
+	c := openServer(t, "postgres", srv)
 	d := dialect.Postgres()
 	before := cell(t, c, "SELECT last_value, is_called FROM invoice_seq")
 	q := browse.Query{Object: db.ObjectRef{Schema: "public", Name: "users"}, Where: "nextval('invoice_seq') > 0", Limit: 5}
@@ -82,7 +89,7 @@ func TestPostgresReadOnlyAndOtherDatabase(t *testing.T) {
 	if after := cell(t, c, "SELECT last_value, is_called FROM invoice_seq"); strings.Join(after, ",") != strings.Join(before, ",") {
 		t.Errorf("sequence moved: %v -> %v", before, after)
 	}
-	noBreakout(t, c, d, q.Object)
+	noBreakout(t, c, d, "postgres", srv, q.Object)
 
 	// The table lives in another database, reached through its own pool.
 	mdb, ok := c.(db.MultiDatabaseConn)
@@ -135,7 +142,7 @@ func TestMySQLReadOnly(t *testing.T) {
 			if n, err := browse.Count(ctx, c, d, browse.Query{Object: users}); err != nil || n != 100 {
 				t.Errorf("users count = %d, %v", n, err)
 			}
-			noBreakout(t, c, d, users)
+			noBreakout(t, c, d, "mysql", srv, users)
 			orders := db.ObjectRef{Database: srv.Database, Name: "orders"}
 			if n, err := browse.Count(ctx, c, d, browse.Query{Object: orders}); err != nil || n != 300 {
 				t.Errorf("orders count = %d, %v", n, err)

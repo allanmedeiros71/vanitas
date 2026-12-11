@@ -48,9 +48,21 @@ func (Driver) Open(ctx context.Context, cfg db.Config) (db.Conn, error) {
 		return nil, fmt.Errorf("sqlite: %w", err)
 	}
 	sdb.SetMaxOpenConns(1)
-	c := &Conn{db: sdb, readOnly: cfg.ReadOnly}
+	c := &Conn{db: sdb, ro: sdb, readOnly: cfg.ReadOnly}
+	if !cfg.ReadOnly {
+		// Read-only transactions run on a second handle opened with mode=ro: the file is
+		// opened read-only by the engine, so no statement in the text (PRAGMA query_only = 0,
+		// COMMIT, a chained DELETE) can make it writable.
+		ro, err := sql.Open("sqlite", dsn(path, true))
+		if err != nil {
+			_ = sdb.Close()
+			return nil, fmt.Errorf("sqlite: %w", err)
+		}
+		ro.SetMaxOpenConns(1)
+		c.ro = ro
+	}
 	if err := c.init(ctx, path); err != nil {
-		_ = sdb.Close()
+		_ = c.Close()
 		return nil, err
 	}
 	return c, nil
@@ -72,6 +84,7 @@ func dsn(path string, readOnly bool) string {
 // Conn is an open SQLite file.
 type Conn struct {
 	db       *sql.DB
+	ro       *sql.DB // mode=ro handle for read-only transactions; db itself when readOnly
 	readOnly bool
 	info     db.ServerInfo
 }
@@ -109,11 +122,15 @@ func (c *Conn) Exec(ctx context.Context, query string, args ...any) (db.ExecResu
 }
 
 // BeginTx starts a transaction on a pinned connection. The engine ignores
-// sql.TxOptions.ReadOnly, so a read-only transaction on a read-write connection turns
-// query_only on for its duration and off again when it ends. A read-only connection keeps
-// query_only on in every transaction.
+// sql.TxOptions.ReadOnly and runs every statement of a multi-statement text, so a read-only
+// transaction runs on the mode=ro handle, where the file itself is opened read-only and no
+// PRAGMA or COMMIT in the text can write. A read-only connection is that handle already.
 func (c *Conn) BeginTx(ctx context.Context, readOnly bool) (db.Tx, error) {
-	pinned, err := c.db.Conn(ctx)
+	handle := c.db
+	if readOnly {
+		handle = c.ro
+	}
+	pinned, err := handle.Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: %w", err)
 	}
@@ -122,15 +139,7 @@ func (c *Conn) BeginTx(ctx context.Context, readOnly bool) (db.Tx, error) {
 		_ = pinned.Close()
 		return nil, fmt.Errorf("sqlite: %w", err)
 	}
-	tx := &Tx{tx: t, conn: pinned}
-	if readOnly && !c.readOnly {
-		if _, err := t.ExecContext(ctx, "PRAGMA query_only = 1"); err != nil {
-			_ = tx.Rollback()
-			return nil, fmt.Errorf("sqlite: %w", err)
-		}
-		tx.restore = true
-	}
-	return tx, nil
+	return &Tx{tx: t, conn: pinned}, nil
 }
 
 // Introspector returns the catalog reader of the main database.
@@ -139,25 +148,25 @@ func (c *Conn) Introspector() db.Introspector { return introspector{db: c.db} }
 // ServerInfo describes the file and the engine version.
 func (c *Conn) ServerInfo() db.ServerInfo { return c.info }
 
-// Close closes the file.
-func (c *Conn) Close() error { return c.db.Close() }
-
-// Tx is a SQLite transaction.
-type Tx struct {
-	tx      *sql.Tx
-	conn    *sql.Conn
-	restore bool // turn query_only off again when the transaction ends
-}
-
-// end releases the pinned connection after Commit or Rollback, first turning query_only off
-// when the transaction turned it on.
-func (t *Tx) end(err error) error {
-	if t.restore {
-		t.restore = false
-		if _, rerr := t.conn.ExecContext(context.Background(), "PRAGMA query_only = 0"); rerr != nil && err == nil {
+// Close closes the file (both handles).
+func (c *Conn) Close() error {
+	err := c.db.Close()
+	if c.ro != c.db {
+		if rerr := c.ro.Close(); rerr != nil && err == nil {
 			err = rerr
 		}
 	}
+	return err
+}
+
+// Tx is a SQLite transaction.
+type Tx struct {
+	tx   *sql.Tx
+	conn *sql.Conn
+}
+
+// end releases the pinned connection after Commit or Rollback.
+func (t *Tx) end(err error) error {
 	if cerr := t.conn.Close(); cerr != nil && err == nil && !errors.Is(cerr, sql.ErrConnDone) {
 		err = cerr
 	}

@@ -102,6 +102,40 @@ func TestWriteInWhereFails(t *testing.T) {
 	canWrite(t, c)
 }
 
+// breakout closes the WHERE parenthesis itself and chains statements that would turn the
+// read-only guard off, write and commit (S-03-01).
+const breakout = "1=1); PRAGMA query_only = 0; DELETE FROM order_items; DELETE FROM users; COMMIT; SELECT (1"
+
+func TestBalancedBreakoutFails(t *testing.T) {
+	c, path := openSeed(t)
+	ctx := context.Background()
+	d := dialect.SQLite()
+	items := db.ObjectRef{Schema: "main", Name: "order_items"}
+	before, err := browse.Count(ctx, c, d, browse.Query{Object: items})
+	if err != nil || before == 0 {
+		t.Fatalf("order_items before = %d, err %v", before, err)
+	}
+	q := browse.Query{Object: users, Where: breakout, Limit: 10}
+	if _, _, err := browse.ReadPage(ctx, c, d, q); err == nil {
+		t.Error("ReadPage with a balanced breakout succeeded")
+	}
+	if _, err := browse.Count(ctx, c, d, q); err == nil {
+		t.Error("Count with a balanced breakout succeeded")
+	}
+	fresh, err := db.Open(ctx, db.Config{Driver: "sqlite", Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fresh.Close() }()
+	if n := count(t, fresh, ""); n != 100 {
+		t.Errorf("users after breakout = %d, want 100", n)
+	}
+	if n, err := browse.Count(ctx, fresh, d, browse.Query{Object: items}); err != nil || n != before {
+		t.Errorf("order_items after breakout = %d (err %v), want %d", n, err, before)
+	}
+	canWrite(t, c)
+}
+
 func TestUnknownColumnKeepsDatabaseError(t *testing.T) {
 	c, _ := openSeed(t)
 	_, err := browse.Count(context.Background(), c, dialect.SQLite(), browse.Query{Object: users, Where: "nosuchcol = 1"})

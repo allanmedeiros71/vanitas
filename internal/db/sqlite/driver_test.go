@@ -237,6 +237,62 @@ func TestTransactions(t *testing.T) {
 	}
 }
 
+func TestReadOnlyTransactionRefusesChainedWrites(t *testing.T) {
+	t.Parallel()
+	const breakout = "SELECT * FROM users WHERE (1=1); PRAGMA query_only = 0; DELETE FROM order_items; DELETE FROM users; COMMIT; SELECT (1\n) LIMIT 10"
+	for _, ro := range []bool{false, true} {
+		p := seedPath(t, "seed.db")
+		c := openPath(t, p, ro)
+		ctx := context.Background()
+		items := scalar(t, c, "SELECT count(*) FROM order_items")
+		tx, err := c.BeginTx(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, err := tx.Query(ctx, breakout); err == nil {
+			_ = r.Close()
+			t.Errorf("readOnly conn %v: chained writes in a read-only transaction succeeded", ro)
+		}
+		_ = tx.Rollback()
+		fresh := openPath(t, p, false)
+		if got := scalar(t, fresh, "SELECT count(*) FROM users"); got != "100" {
+			t.Errorf("readOnly conn %v: count(users) = %q after the breakout, want 100", ro, got)
+		}
+		if got := scalar(t, fresh, "SELECT count(*) FROM order_items"); got != items {
+			t.Errorf("readOnly conn %v: count(order_items) = %q after the breakout, want %s", ro, got, items)
+		}
+		if !ro {
+			if _, err := c.Exec(ctx, "INSERT INTO teams (id, name) VALUES (6, 'Team 6')"); err != nil {
+				t.Errorf("INSERT after the refused breakout: %v", err)
+			}
+		}
+	}
+}
+
+func TestReadWriteTransactionUsesWritableHandle(t *testing.T) {
+	t.Parallel()
+	c := openSeed(t, false)
+	ctx := context.Background()
+	tx, err := c.BeginTx(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM events WHERE kind = 'view'"); err != nil {
+		t.Errorf("DELETE in a read-write transaction: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = c.BeginTx(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if got := scalar(t, tx, "SELECT count(*) FROM events WHERE kind = 'view'"); got != "0" {
+		t.Errorf("read-only transaction sees %s view events after the commit, want 0", got)
+	}
+}
+
 func TestReadOnlyTransactionOnReadWriteConn(t *testing.T) {
 	t.Parallel()
 	c := openSeed(t, false)
