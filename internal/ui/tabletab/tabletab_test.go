@@ -332,11 +332,12 @@ func TestCapturesGridAndTableKeys(t *testing.T) {
 }
 
 func key(s string) tea.KeyPressMsg {
-	switch s {
-	case "ctrl+f":
-		return tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl}
-	case "esc":
-		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	special := map[string]tea.KeyPressMsg{
+		"ctrl+f": {Code: 'f', Mod: tea.ModCtrl},
+		"esc":    {Code: tea.KeyEscape},
+	}
+	if k, ok := special[s]; ok {
+		return k
 	}
 	return tea.KeyPressMsg{Code: []rune(s)[0], Text: s}
 }
