@@ -46,6 +46,13 @@ type Conn interface {
 	Close() error
 }
 
+// MultiDatabaseConn is implemented by connections that reach other databases of the server
+// through separate sessions (PostgreSQL). BeginTxIn starts a transaction on database; ""
+// means the connected database.
+type MultiDatabaseConn interface {
+	BeginTxIn(ctx context.Context, database string, readOnly bool) (Tx, error)
+}
+
 // Tx is a transaction.
 type Tx interface {
 	// Query runs a statement in the transaction and streams its rows.

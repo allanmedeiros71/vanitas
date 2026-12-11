@@ -237,7 +237,12 @@ func (c *Conn) Exec(ctx context.Context, sql string, args ...any) (db.ExecResult
 
 // BeginTx starts a transaction, read only when asked.
 func (c *Conn) BeginTx(ctx context.Context, readOnly bool) (db.Tx, error) {
-	p, err := c.pool("")
+	return c.BeginTxIn(ctx, "", readOnly)
+}
+
+// BeginTxIn starts a transaction on database ("" is the connected one), read only when asked.
+func (c *Conn) BeginTxIn(ctx context.Context, database string, readOnly bool) (db.Tx, error) {
+	p, err := c.pool(database)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,148 @@
+package browse_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/allanmedeiros71/vanitas/internal/db"
+	"github.com/allanmedeiros71/vanitas/internal/db/browse"
+	"github.com/allanmedeiros71/vanitas/internal/db/dbtest"
+	"github.com/allanmedeiros71/vanitas/internal/db/dialect"
+	_ "github.com/allanmedeiros71/vanitas/internal/db/sqlite" // registers the driver
+)
+
+var users = db.ObjectRef{Schema: "main", Name: "users"}
+
+func openSeed(t *testing.T) (db.Conn, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "seed.db")
+	dbtest.SQLiteSeed(t, path)
+	c, err := db.Open(context.Background(), db.Config{Driver: "sqlite", Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c, path
+}
+
+func count(t *testing.T, c db.Conn, where string) int64 {
+	t.Helper()
+	n, err := browse.Count(context.Background(), c, dialect.SQLite(), browse.Query{Object: users, Where: where})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func canWrite(t *testing.T, c db.Conn) {
+	t.Helper()
+	if _, err := c.Exec(context.Background(), `INSERT INTO teams(name) VALUES ('writable-after')`); err != nil {
+		t.Errorf("connection is still query_only: %v", err)
+	}
+}
+
+func TestReadPage(t *testing.T) {
+	c, _ := openSeed(t)
+	ctx := context.Background()
+	d := dialect.SQLite()
+	cols, rows, err := browse.ReadPage(ctx, c, d, browse.Query{Object: users, Limit: 40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cols) != 9 || len(rows) != 40 || rows[0][0].Text != "1" {
+		t.Errorf("cols=%d rows=%d first=%v", len(cols), len(rows), rows[0][0])
+	}
+	_, rows, err = browse.ReadPage(ctx, c, d, browse.Query{Object: users, Limit: 40, Offset: 80})
+	if err != nil || len(rows) != 20 {
+		t.Errorf("offset 80: rows=%d err=%v", len(rows), err)
+	}
+	_, rows, err = browse.ReadPage(ctx, c, d, browse.Query{Object: users, Limit: 1, Order: []browse.Order{{Column: "id", Desc: true}}})
+	if err != nil || len(rows) != 1 || rows[0][0].Text != "100" {
+		t.Errorf("order desc: %v err=%v", rows, err)
+	}
+	canWrite(t, c)
+}
+
+func TestCount(t *testing.T) {
+	c, _ := openSeed(t)
+	if n := count(t, c, ""); n != 100 {
+		t.Errorf("Count = %d, want 100", n)
+	}
+	if n := count(t, c, "team_id = 2"); n != 17 {
+		t.Errorf("Count team_id = 2: %d, want 17", n)
+	}
+	if n := count(t, c, "id = 1 -- trailing comment"); n != 1 {
+		t.Errorf("Count with comment = %d, want 1", n)
+	}
+}
+
+func TestWriteInWhereFails(t *testing.T) {
+	c, path := openSeed(t)
+	ctx := context.Background()
+	q := browse.Query{Object: users, Where: "1=1; DELETE FROM users", Limit: 10}
+	if _, _, err := browse.ReadPage(ctx, c, dialect.SQLite(), q); err == nil {
+		t.Error("ReadPage with a second statement succeeded")
+	}
+	if _, err := browse.Count(ctx, c, dialect.SQLite(), q); err == nil {
+		t.Error("Count with a second statement succeeded")
+	}
+	fresh, err := db.Open(ctx, db.Config{Driver: "sqlite", Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fresh.Close() }()
+	if n := count(t, fresh, ""); n != 100 {
+		t.Errorf("rows after attack = %d, want 100", n)
+	}
+	canWrite(t, c)
+}
+
+func TestUnknownColumnKeepsDatabaseError(t *testing.T) {
+	c, _ := openSeed(t)
+	_, err := browse.Count(context.Background(), c, dialect.SQLite(), browse.Query{Object: users, Where: "nosuchcol = 1"})
+	if err == nil || !strings.Contains(err.Error(), "no such column: nosuchcol") {
+		t.Errorf("err = %v", err)
+	}
+	canWrite(t, c)
+}
+
+func TestCancelledContext(t *testing.T) {
+	c, _ := openSeed(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := browse.Count(ctx, c, dialect.SQLite(), browse.Query{Object: users}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Count err = %v, want context.Canceled", err)
+	}
+	if _, _, err := browse.ReadPage(ctx, c, dialect.SQLite(), browse.Query{Object: users, Limit: 5}); !errors.Is(err, context.Canceled) {
+		t.Errorf("ReadPage err = %v, want context.Canceled", err)
+	}
+	canWrite(t, c)
+}
+
+func TestLogHasNoSQLOrValues(t *testing.T) {
+	c, _ := openSeed(t)
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	q := browse.Query{Object: users, Where: "email = 'user017@example.test'", Limit: 10}
+	_, rows, err := browse.ReadPage(context.Background(), c, dialect.SQLite(), q)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%d err=%v", len(rows), err)
+	}
+	if _, err := browse.Count(context.Background(), c, dialect.SQLite(), q); err != nil {
+		t.Fatal(err)
+	}
+	log := buf.String()
+	if !strings.Contains(log, "browse read") {
+		t.Errorf("no debug line: %q", log)
+	}
+	if strings.Contains(log, "user017") || strings.Contains(log, "email =") {
+		t.Errorf("log leaks the filter: %q", log)
+	}
+}
