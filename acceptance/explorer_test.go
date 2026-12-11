@@ -8,7 +8,7 @@ import (
 )
 
 func TestExplorerFeature(t *testing.T) {
-	runFeatureTasks(t, "explorer", []string{"@T-03-04", "@T-03-05"}, func(sc *godog.ScenarioContext) {
+	runFeature(t, "explorer", func(sc *godog.ScenarioContext) {
 		w := &tuiWorld{}
 		sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
 			*w = tuiWorld{sessionWorld: sessionWorld{shellWorld: shellWorld{t: t}, env: map[string]string{}}}

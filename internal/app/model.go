@@ -19,6 +19,7 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/ui/palette"
 	"github.com/allanmedeiros71/vanitas/internal/ui/prompt"
 	"github.com/allanmedeiros71/vanitas/internal/ui/safe"
+	"github.com/allanmedeiros71/vanitas/internal/ui/tabletab"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
@@ -91,6 +92,9 @@ type Model struct {
 	formOpen       bool // the connection form replaces the picker
 	explorer       explorer.Model
 	explorerGen    int // generation of the current explorer; messages of another are ignored
+	tabs           []tabletab.Model
+	activeTab      int
+	nextTabID      int
 }
 
 // New builds the root model from loaded options.
@@ -127,7 +131,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case settingsSavedMsg:
 		m = m.onSaved(msg)
 	case connectResultMsg:
-		return m.onConnected(msg)
+		return m.onConnectedTabs(msg)
 	case disconnectedMsg:
 		m = m.onDisconnected(msg)
 	case prompt.SubmittedMsg, prompt.CancelledMsg:
@@ -149,8 +153,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case deletedMsg:
 		m = m.onDeleted(msg)
 	default:
-		// the explorer's own messages (loads, ticks); anything else is ignored there
-		return m.onExplorerMsg(msg)
+		// the table tabs' messages, then the explorer's own (loads, ticks); anything else is ignored
+		return m.onTableMsg(msg)
 	}
 	return m, nil
 }
@@ -194,7 +198,11 @@ func (m Model) statusBar() string {
 		style = m.st.StatusSuccess
 	}
 	// a driver error may span several lines; the status bar is one line
-	oneLine := safe.Text(strings.Join(strings.Fields(m.status), " "))
+	text := m.status
+	if m.hasTab() {
+		text = m.tabStatus()
+	}
+	oneLine := safe.Text(strings.Join(strings.Fields(text), " "))
 	return fitLine(style.Render(ansi.Truncate(oneLine, m.width, "…")), m.width)
 }
 
@@ -215,8 +223,8 @@ func (m Model) footer() string {
 		scopes = []keymap.Scope{keymap.ScopeConnForm}
 	case m.pickerOpen:
 		scopes = []keymap.Scope{keymap.ScopeConnPicker, keymap.ScopeGlobal}
-	case m.focus == panelExplorer && m.session.conn != nil:
-		return help.RenderFooter(m.explorerFooter(), m.width, m.st)
+	case m.panelFooter() != nil:
+		return help.RenderFooter(m.panelFooter(), m.width, m.st)
 	default:
 		scopes = []keymap.Scope{m.focusScope(), keymap.ScopeGlobal}
 	}
