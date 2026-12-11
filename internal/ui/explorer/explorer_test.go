@@ -414,14 +414,14 @@ func TestCapturesAndFilterKey(t *testing.T) {
 			t.Errorf("Captures(%q) = %v", k, got)
 		}
 	}
-	before := text(m)
-	m, _ = press(m, "/")
-	if text(m) != before {
-		t.Fatal("/ changed the tree")
-	}
 	m, _ = press(m, "g")
 	if !m.Captures(tea.KeyPressMsg{Code: 'x', Text: "x"}) {
 		t.Fatal("a pending prefix must capture the next key")
+	}
+	m, _ = press(m, "g")
+	m, _ = press(m, "/")
+	if !strings.HasPrefix(text(m), "Filter: ") {
+		t.Fatalf("/ did not open the filter line:\n%s", text(m))
 	}
 }
 

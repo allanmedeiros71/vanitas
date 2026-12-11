@@ -160,6 +160,7 @@ type Model struct {
 	frame       int
 	prefix      string
 	win         *window
+	flt         filterState
 }
 
 // New builds the explorer; Init starts loading the databases.
@@ -318,6 +319,7 @@ func (m Model) onLoaded(msg LoadedMsg) (Model, tea.Cmd) {
 	case reqColumns:
 		applyColumns(req, msg.res)
 	}
+	m.refilter()
 	m.fixCursor()
 	return m, cmd
 }
@@ -456,11 +458,16 @@ type row struct {
 
 func (m Model) visible() []row {
 	var out []row
+	filtered := m.flt.active()
 	var walk func(ns []*node, depth int)
 	walk = func(ns []*node, depth int) {
 		for _, n := range ns {
+			if filtered && !m.flt.shown[n] {
+				continue
+			}
 			out = append(out, row{n, depth})
-			if n.expanded {
+			// a filter shows the matches whatever the expansion state
+			if n.expanded || filtered {
 				walk(n.children, depth+1)
 			}
 		}
@@ -487,6 +494,9 @@ func (m *Model) fixCursor() {
 
 // Captures reports whether the explorer takes k: an action key, or part of a key sequence.
 func (m Model) Captures(k tea.KeyPressMsg) bool {
+	if m.capturesFilter(k) {
+		return true
+	}
 	if m.prefix != "" {
 		return true
 	}
@@ -504,6 +514,14 @@ func (m Model) onKey(k tea.KeyPressMsg) (Model, tea.Cmd) {
 	reg, s := m.cfg.Registry, k.String()
 	if reg == nil {
 		return m, nil
+	}
+	if m.flt.filtering {
+		return m.filterKey(k), nil
+	}
+	if m.flt.active() {
+		if id, ok := reg.Match(keymap.ScopePrompt, s); ok && id == actCancel {
+			return m.setFilter(nil), nil
+		}
 	}
 	if m.prefix != "" {
 		seq := m.prefix + " " + s
@@ -523,6 +541,10 @@ func (m Model) onKey(k tea.KeyPressMsg) (Model, tea.Cmd) {
 }
 
 func (m Model) act(id string) (Model, tea.Cmd) {
+	if id == actFilter {
+		m.flt.filtering = true
+		return m, nil
+	}
 	vis := m.visible()
 	if len(vis) == 0 {
 		return m, nil
@@ -624,8 +646,15 @@ func (m Model) View(width, height int) string {
 		lines = append(lines, m.cfg.Styles.Muted.Render(ansi.Truncate(frames[m.frame]+" Loading databases…", width, "…")))
 	} else {
 		vis := m.visible()
+		if m.flt.filtering || m.flt.active() {
+			lines = append(lines, m.filterLine(width))
+			if len(vis) == 0 {
+				lines = append(lines, m.cfg.Styles.Muted.Render(ansi.Truncate("No matching objects", width, "…")))
+			}
+		}
+		room := height - len(lines)
 		cur := slices.IndexFunc(vis, func(r row) bool { return r.n == m.cursor })
-		top := m.scroll(cur, height, len(vis))
+		top := m.scroll(cur, room, len(vis))
 		for i := top; i < len(vis) && len(lines) < height; i++ {
 			lines = append(lines, m.line(vis[i], i == cur, width))
 		}
@@ -665,22 +694,35 @@ func (m Model) line(r row, cursor bool, width int) string {
 		}
 	}
 	label := safe.Text(n.label)
-	if n.kind == nkColumn {
-		label += "  " + safe.Text(n.typ)
+	var pos []int
+	if n.kind != nkEmpty {
+		pos = matchPositions(label, m.flt.text)
 	}
-	head := marker + strings.Repeat("  ", r.depth) + arrow + label
+	prefix := marker + strings.Repeat("  ", r.depth) + arrow
+	suffix := ""
+	if n.kind == nkColumn {
+		suffix = "  " + safe.Text(n.typ)
+	}
 	if n.loading {
-		head += " " + frames[m.frame]
+		suffix += " " + frames[m.frame]
 	}
 	if cursor {
-		text := ansi.Truncate(head+n.marks, width, "…")
-		return st.Selected.Render(text + strings.Repeat(" ", max(0, width-lipgloss.Width(text))))
+		sel := st.Selected
+		if len(pos) == 0 {
+			text := ansi.Truncate(prefix+label+suffix+n.marks, width, "…")
+			return sel.Render(text + strings.Repeat(" ", max(0, width-lipgloss.Width(text))))
+		}
+		styled := sel.Render(prefix) + highlight(label, pos, sel, sel.Inherit(st.Accent)) + sel.Render(suffix+n.marks)
+		text := ansi.Truncate(styled, width, "…")
+		return text + sel.Render(strings.Repeat(" ", max(0, width-lipgloss.Width(text))))
 	}
+	plain := prefix + label + suffix
+	head := prefix + highlight(label, pos, lipgloss.NewStyle(), st.Accent) + suffix
 	if n.kind == nkEmpty {
-		return st.Muted.Render(ansi.Truncate(head, width, "…"))
+		return st.Muted.Render(ansi.Truncate(plain, width, "…"))
 	}
-	if t := ansi.Truncate(head, width, "…"); t != head || n.marks == "" {
+	if t := ansi.Truncate(head, width, "…"); lipgloss.Width(plain) > width || n.marks == "" {
 		return t
 	}
-	return head + st.Muted.Render(ansi.Truncate(n.marks, width-lipgloss.Width(head), "…"))
+	return head + st.Muted.Render(ansi.Truncate(n.marks, width-lipgloss.Width(plain), "…"))
 }
