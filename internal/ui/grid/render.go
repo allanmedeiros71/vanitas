@@ -76,7 +76,7 @@ func (m Model) View(width, height int) string {
 func (m Model) gridLines(width, height int) []string {
 	var lines []string
 	if m.find.typing || m.find.text != "" {
-		lines = append(lines, ansi.Truncate(m.st.Accent.Render("Find: "+m.find.text), width, ""))
+		lines = append(lines, ansi.Truncate(m.st.Accent.Render("Find: "+safe.Text(m.find.text)), width, ""))
 	}
 	body := max(height-len(lines)-1, 0)
 	m.vw.visRows = body
@@ -132,7 +132,7 @@ func (m Model) rowLine(r int, cols []int, width int) string {
 		w := min(m.widths[c], width)
 		used += w
 		cell := m.cell(r, c)
-		text := pad(cell.Text, w)
+		text := pad(truncate(cell.Text, w), w)
 		switch {
 		case r == m.row && c == m.col:
 			b.WriteString(m.st.Selected.Render(text))
