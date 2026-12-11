@@ -545,9 +545,8 @@ func TestZeroSizeAndCloseOfAZeroModel(t *testing.T) {
 
 func TestRegistryDrivenKeys(t *testing.T) {
 	t.Parallel()
-	reg := keymap.Defaults()
-	if _, ok := reg.Match(keymap.ScopeExplorer, "g g"); !ok {
-		t.Skip("g g not bound")
+	if _, ok := keymap.Defaults().Match(keymap.ScopeExplorer, "g g"); !ok {
+		t.Fatal("g g is not bound in the explorer scope")
 	}
 	m := newModel(sqliteLike(), "main")
 	m.cfg.Registry = nil
