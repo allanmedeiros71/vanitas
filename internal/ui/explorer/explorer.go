@@ -102,6 +102,7 @@ type node struct {
 	parent   *node
 	children []*node
 	expanded bool
+	opened   bool // expanded at least once: its children take part in the filter
 	loaded   bool
 	loading  bool
 }
@@ -383,6 +384,7 @@ func (m Model) applySchemas(req request, names []string) (Model, tea.Cmd) {
 	}
 	n.loaded = true
 	n.expanded = n.expanded || req.expand
+	n.opened = n.opened || n.expanded
 	return m, nil
 }
 
@@ -426,6 +428,7 @@ func applyObjects(req request, objs []db.Object) {
 	n.children = merge(n, n.children, groups)
 	n.loaded = true
 	n.expanded = n.expanded || req.expand
+	n.opened = n.opened || n.expanded
 }
 
 func applyColumns(req request, res result) {
@@ -448,6 +451,7 @@ func applyColumns(req request, res result) {
 	n.children = merge(n, n.children, fresh)
 	n.loaded = true
 	n.expanded = n.expanded || req.expand
+	n.opened = n.opened || n.expanded
 }
 
 // row is a visible node with its depth.
@@ -585,7 +589,7 @@ func (m Model) expand(n *node) (Model, tea.Cmd) {
 		return m, nil
 	}
 	if n.loaded {
-		n.expanded = true
+		n.expanded, n.opened = true, true
 		return m, nil
 	}
 	return m.load(n, true)

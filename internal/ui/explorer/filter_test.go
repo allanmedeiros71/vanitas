@@ -82,6 +82,17 @@ func TestMatchPositions(t *testing.T) {
 	}
 }
 
+func TestFilterSkipsChildrenOfNeverExpandedGroups(t *testing.T) {
+	t.Parallel()
+	m := expandedTables(shopIntro())
+	m, _ = press(m, "/")
+	m = typed(m, "v1")
+	// the group label itself matches, but its never-expanded child "v1" must not be shown
+	if s := text(m); !strings.Contains(s, "views (1)") || strings.Contains(s, " v1 ") {
+		t.Fatalf("never-expanded group took part in the filter:\n%s", s)
+	}
+}
+
 func TestFilterShowsMatchesAndAncestors(t *testing.T) {
 	t.Parallel()
 	m := expandedTables(shopIntro())

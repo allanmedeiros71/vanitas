@@ -62,6 +62,15 @@ func matches(label string, want []rune) bool {
 	return false
 }
 
+// filterChildren returns the children that take part in the filter: those of a node the user has
+// expanded at least once.
+func (n *node) filterChildren() []*node {
+	if !n.opened {
+		return nil
+	}
+	return n.children
+}
+
 // refilter recomputes the shown set in one pass over the loaded nodes; it never loads anything.
 func (m *Model) refilter() {
 	if !m.flt.active() {
@@ -72,7 +81,7 @@ func (m *Model) refilter() {
 	var walk func(n *node) bool
 	walk = func(n *node) bool {
 		keep := n.kind != nkEmpty && matches(n.label, m.flt.text)
-		for _, c := range n.children {
+		for _, c := range n.filterChildren() {
 			if walk(c) {
 				keep = true
 			}
