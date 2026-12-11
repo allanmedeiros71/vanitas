@@ -15,7 +15,6 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/ui/confirm"
 	"github.com/allanmedeiros71/vanitas/internal/ui/connpicker"
 	"github.com/allanmedeiros71/vanitas/internal/ui/explorer"
-	"github.com/allanmedeiros71/vanitas/internal/ui/grid"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
 	"github.com/allanmedeiros71/vanitas/internal/ui/palette"
 	"github.com/allanmedeiros71/vanitas/internal/ui/prompt"
@@ -133,8 +132,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m = m.onSaved(msg)
 	case connectResultMsg:
 		return m.onConnectedTabs(msg)
-	case explorer.OpenMsg, tabletab.Msg, tabletab.StatusMsg, grid.SortMsg, grid.CopyMsg:
-		return m.onTableMsg(msg)
 	case disconnectedMsg:
 		m = m.onDisconnected(msg)
 	case prompt.SubmittedMsg, prompt.CancelledMsg:
@@ -156,8 +153,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case deletedMsg:
 		m = m.onDeleted(msg)
 	default:
-		// the explorer's own messages (loads, ticks); anything else is ignored there
-		return m.onExplorerMsg(msg)
+		// the table tabs' messages, then the explorer's own (loads, ticks); anything else is ignored
+		return m.onTableMsg(msg)
 	}
 	return m, nil
 }

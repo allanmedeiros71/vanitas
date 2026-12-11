@@ -98,7 +98,7 @@ func (m Model) tabTitles() []string {
 }
 
 // onTableMsg routes the messages of the table tabs: opening, their reads, their status and what
-// their grid asks for.
+// their grid asks for; any other message is the explorer's.
 func (m Model) onTableMsg(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case explorer.OpenMsg:
@@ -107,8 +107,10 @@ func (m Model) onTableMsg(msg tea.Msg) (Model, tea.Cmd) {
 		return m.onTabMsg(msg)
 	case tabletab.StatusMsg:
 		return m.onTabStatus(msg), nil
+	case grid.SortMsg, grid.CopyMsg:
+		return m.onGridMsg(msg)
 	}
-	return m.onGridMsg(msg)
+	return m.onExplorerMsg(msg)
 }
 
 // onOpen opens the table tab of an object, or focuses the tab that already shows it.
