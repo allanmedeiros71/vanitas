@@ -136,24 +136,6 @@ func TestExceptTagFilter(t *testing.T) {
 	}
 }
 
-// runFeatureExcept is runFeature without the scenarios of tasks, which a later task implements.
-func runFeatureExcept(t *testing.T, name string, tasks []string, init func(*godog.ScenarioContext)) {
-	t.Helper()
-	suite := godog.TestSuite{
-		ScenarioInitializer: init,
-		Options: &godog.Options{
-			Format:   "pretty",
-			Paths:    []string{"features/" + name + ".feature"},
-			Strict:   true,
-			Tags:     exceptTagFilter(tagFilter(runtime.GOOS, integrationBuild), tasks),
-			TestingT: t,
-		},
-	}
-	if suite.Run() != 0 {
-		t.Fatalf("feature %s failed", name)
-	}
-}
-
 // runFeature runs features/<name>.feature in strict mode.
 func runFeature(t *testing.T, name string, init func(*godog.ScenarioContext)) {
 	t.Helper()

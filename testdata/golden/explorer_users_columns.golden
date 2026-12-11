@@ -1,0 +1,40 @@
+vanitas ─ conn: $DIR/seed.db ─ db: seed.db                                                                              
+╭─Explorer───────────────────╮No tabs open                                                                              
+│ ▾ main                     │╭─Editor─────────────────────────────────────────────────────────────────────────────────╮
+│   ▾ tables (5)             ││No query tab open                                                                       │
+│     ▸ events               ││                                                                                        │
+│     ▸ order_items          ││                                                                                        │
+│     ▸ orders               ││                                                                                        │
+│     ▸ teams                ││                                                                                        │
+│›    ▾ users                ││                                                                                        │
+│         id  INTEGER PK     ││                                                                                        │
+│         team_id  INTEGER FK││                                                                                        │
+│         email  VARCHAR(120)││                                                                                        │
+│         name  VARCHAR(80)  ││                                                                                        │
+│         balance  DECIMAL(1…││                                                                                        │
+│         external_id  TEXT  ││                                                                                        │
+│         profile  TEXT      ││                                                                                        │
+│         avatar  BLOB       ││                                                                                        │
+│         created_at  TIMEST…││                                                                                        │
+│   ▸ views (1)              ││                                                                                        │
+│   ▸ triggers (1)           │╰────────────────────────────────────────────────────────────────────────────────────────╯
+│                            │╭─Results────────────────────────────────────────────────────────────────────────────────╮
+│                            ││No results                                                                              │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
+connected to $DIR/seed.db · SQLite <version>                                                                            
+enter open  l/h expand/collapse  / filter  R reload  ␣ menu  ? help                                                     
