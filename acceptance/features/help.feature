@@ -62,5 +62,5 @@ Feature: Footer, help modal and leader popup
   @R-12 @T-01-06
   Scenario: Other keys close the leader popup without an action
     Given the leader popup with the default keymap
-    When I press "z"
+    When I press "k"
     Then the popup reports it closed without an action
