@@ -8,6 +8,8 @@ const (
 	ScopeEditorNormal Scope = "editor.normal"
 	ScopeEditorInsert Scope = "editor.insert"
 	ScopeGrid         Scope = "grid"
+	ScopeTable        Scope = "table"
+	ScopeTabs         Scope = "tabs"
 	ScopeConnPicker   Scope = "connpicker"
 	ScopeConnForm     Scope = "connform"
 	ScopeHelp         Scope = "help"
@@ -19,7 +21,7 @@ const (
 // knownScopes lists every scope in declaration order.
 var knownScopes = []Scope{
 	ScopeGlobal, ScopeExplorer, ScopeEditorNormal, ScopeEditorInsert,
-	ScopeGrid, ScopeConnPicker, ScopeConnForm, ScopeHelp, ScopeLeader, ScopePrompt, ScopeConfirm,
+	ScopeGrid, ScopeTable, ScopeTabs, ScopeConnPicker, ScopeConnForm, ScopeHelp, ScopeLeader, ScopePrompt, ScopeConfirm,
 }
 
 // defaultActions is the phase 1 keymap; its order is the listing order everywhere.
@@ -33,6 +35,49 @@ func defaultActions() []Action {
 		{Scope: ScopeGlobal, ID: "help", Keys: []string{"?"}, Desc: "help", Footer: true},
 		{Scope: ScopeGlobal, ID: "leader", Keys: []string{"space"}, Desc: "menu", Footer: true},
 		{Scope: ScopeGlobal, ID: "quit", Keys: []string{"ctrl+q"}, Desc: "quit", Footer: true},
+		{Scope: ScopeExplorer, ID: "up", Keys: []string{"up", "k"}, Desc: "up"},
+		{Scope: ScopeExplorer, ID: "down", Keys: []string{"down", "j"}, Desc: "down"},
+		{Scope: ScopeExplorer, ID: "expand", Keys: []string{"right", "l"}, Desc: "expand"},
+		{Scope: ScopeExplorer, ID: "collapse", Keys: []string{"left", "h"}, Desc: "collapse"},
+		{Scope: ScopeExplorer, ID: "open_node", Keys: []string{"enter"}, Desc: "open"},
+		{Scope: ScopeExplorer, ID: "filter", Keys: []string{"/"}, Desc: "filter"},
+		{Scope: ScopeExplorer, ID: "reload", Keys: []string{"R"}, Desc: "reload"},
+		{Scope: ScopeExplorer, ID: "first", Keys: []string{"g g"}, Desc: "first line"},
+		{Scope: ScopeExplorer, ID: "last", Keys: []string{"G"}, Desc: "last line"},
+		{Scope: ScopeGrid, ID: "left", Keys: []string{"left", "h"}, Desc: "left"},
+		{Scope: ScopeGrid, ID: "down", Keys: []string{"down", "j"}, Desc: "down"},
+		{Scope: ScopeGrid, ID: "up", Keys: []string{"up", "k"}, Desc: "up"},
+		{Scope: ScopeGrid, ID: "right", Keys: []string{"right", "l"}, Desc: "right"},
+		{Scope: ScopeGrid, ID: "next_column", Keys: []string{"w"}, Desc: "next column"},
+		{Scope: ScopeGrid, ID: "prev_column", Keys: []string{"b"}, Desc: "prev column"},
+		{Scope: ScopeGrid, ID: "first_column", Keys: []string{"0"}, Desc: "first column"},
+		{Scope: ScopeGrid, ID: "last_column", Keys: []string{"$"}, Desc: "last column"},
+		{Scope: ScopeGrid, ID: "first_row", Keys: []string{"g g"}, Desc: "first row"},
+		{Scope: ScopeGrid, ID: "last_row", Keys: []string{"G"}, Desc: "last row"},
+		{Scope: ScopeGrid, ID: "half_page_down", Keys: []string{"ctrl+d"}, Desc: "half page down"},
+		{Scope: ScopeGrid, ID: "half_page_up", Keys: []string{"ctrl+u"}, Desc: "half page up"},
+		{Scope: ScopeGrid, ID: "cell_view", Keys: []string{"v", "enter"}, Desc: "view"},
+		{Scope: ScopeGrid, ID: "copy", Keys: []string{"y"}, Desc: "copy"},
+		{Scope: ScopeGrid, ID: "find", Keys: []string{"ctrl+f"}, Desc: "find"},
+		{Scope: ScopeGrid, ID: "wider", Keys: []string{"+"}, Desc: "wider column"},
+		{Scope: ScopeGrid, ID: "narrower", Keys: []string{"-"}, Desc: "narrower column"},
+		{Scope: ScopeGrid, ID: "sort_asc", Keys: []string{"K"}, Desc: "sort asc"},
+		{Scope: ScopeGrid, ID: "sort_desc", Keys: []string{"J"}, Desc: "sort desc"},
+		{Scope: ScopeTable, ID: "records", Keys: []string{"1"}, Desc: "records"},
+		{Scope: ScopeTable, ID: "columns", Keys: []string{"2"}, Desc: "columns"},
+		{Scope: ScopeTable, ID: "constraints", Keys: []string{"3"}, Desc: "constraints"},
+		{Scope: ScopeTable, ID: "foreign_keys", Keys: []string{"4"}, Desc: "foreign keys"},
+		{Scope: ScopeTable, ID: "indexes", Keys: []string{"5"}, Desc: "indexes"},
+		{Scope: ScopeTable, ID: "where", Keys: []string{"/"}, Desc: "where"},
+		{Scope: ScopeTable, ID: "next_page", Keys: []string{">"}, Desc: "next page"},
+		{Scope: ScopeTable, ID: "prev_page", Keys: []string{"<"}, Desc: "prev page"},
+		{Scope: ScopeTable, ID: "count", Keys: []string{"#"}, Desc: "count"},
+		{Scope: ScopeTable, ID: "copy_ddl", Keys: []string{"D"}, Desc: "copy DDL"},
+		{Scope: ScopeTabs, ID: "prev_tab", Keys: []string{"["}, Desc: "prev tab"},
+		{Scope: ScopeTabs, ID: "next_tab", Keys: []string{"]"}, Desc: "next tab"},
+		{Scope: ScopeTabs, ID: "first_tab", Keys: []string{"{"}, Desc: "first tab"},
+		{Scope: ScopeTabs, ID: "last_tab", Keys: []string{"}"}, Desc: "last tab"},
+		{Scope: ScopeTabs, ID: "close_tab", Keys: []string{"X"}, Desc: "close tab"},
 		{Scope: ScopeConnPicker, ID: "connect", Keys: []string{"enter"}, Desc: "connect", Footer: true},
 		{Scope: ScopeConnPicker, ID: "add", Keys: []string{"a"}, Desc: "add", Footer: true},
 		{Scope: ScopeConnPicker, ID: "edit", Keys: []string{"e"}, Desc: "edit", Footer: true},

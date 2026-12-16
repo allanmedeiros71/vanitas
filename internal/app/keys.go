@@ -40,7 +40,7 @@ var globalHandlers = map[string]handler{
 		m.focus = panelExplorer
 		return m, nil
 	},
-	actFocusEditor: func(m Model) (Model, tea.Cmd) { m.focus = panelEditor; return m, nil },
+	actFocusEditor: func(m Model) (Model, tea.Cmd) { m.focus = m.mainPanel(); return m, nil },
 	actFocusGrid:   func(m Model) (Model, tea.Cmd) { m.focus = panelResults; return m, nil },
 	actNextPanel:   func(m Model) (Model, tea.Cmd) { return m.cycle(1), nil },
 	actPrevPanel:   func(m Model) (Model, tea.Cmd) { return m.cycle(-1), nil },
@@ -52,7 +52,7 @@ var globalHandlers = map[string]handler{
 // leaderHandlers maps a leader action id to what it does.
 var leaderHandlers = map[string]handler{
 	actSwitchConnection: func(m Model) (Model, tea.Cmd) { return m.openPicker(m.session.name), nil },
-	actDisconnect:       Model.disconnect,
+	actDisconnect:       func(m Model) (Model, tea.Cmd) { return m.closeTabs().disconnect() },
 	actToggleExplorer:   func(m Model) (Model, tea.Cmd) { return m.toggleExplorer(), nil },
 	actSwitchTheme:      Model.switchTheme,
 	actQuit:             func(m Model) (Model, tea.Cmd) { return m, tea.Quit },
@@ -101,6 +101,12 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.formKey(msg)
 	case m.pickerOpen:
 		return m.pickerKey(msg)
+	case m.focus == panelExplorer && m.session.conn != nil && m.explorer.Captures(msg):
+		var cmd tea.Cmd
+		m.explorer, cmd = m.explorer.Update(msg)
+		return m, cmd
+	case m.focus == panelResults && m.hasTab():
+		return m.tabKey(msg)
 	}
 	return m.dispatch(msg, []keymap.Scope{m.focusScope(), keymap.ScopeGlobal}, globalHandlers)
 }
@@ -126,7 +132,12 @@ func (m Model) runLeader(action string) (tea.Model, tea.Cmd) {
 
 // visible lists the panels that can take focus, in cycle order.
 func (m Model) visible() []panel {
-	if m.explorerHidden {
+	switch {
+	case m.hasTab() && m.explorerHidden:
+		return []panel{panelResults}
+	case m.hasTab():
+		return []panel{panelExplorer, panelResults}
+	case m.explorerHidden:
 		return []panel{panelEditor, panelResults}
 	}
 	return []panel{panelExplorer, panelEditor, panelResults}
@@ -147,7 +158,7 @@ func (m Model) cycle(step int) Model {
 func (m Model) toggleExplorer() Model {
 	m.explorerHidden = !m.explorerHidden
 	if m.explorerHidden && m.focus == panelExplorer {
-		m.focus = panelEditor
+		m.focus = m.mainPanel()
 	}
 	return m
 }
@@ -174,14 +185,19 @@ func (m Model) openHelp() Model {
 		}
 	}
 	scope, title := m.focusScope(), m.Focused()
-	if m.pickerOpen {
-		scope, title = keymap.ScopeConnPicker, "Connections"
-	}
 	var sections []help.Section
-	if own := reg.Bindings(scope); len(own) > 0 {
-		sections = append(sections, help.Section{Title: title, Bindings: toBindings(own)})
+	switch {
+	case m.pickerOpen:
+		scope, title = keymap.ScopeConnPicker, "Connections"
+	case m.focus == panelResults && m.hasTab():
+		title, sections = m.tableHelp(reg)
 	}
-	sections = append(sections, help.Section{Title: "Global", Bindings: toBindings(reg.Bindings(keymap.ScopeGlobal))})
+	if sections == nil {
+		if own := reg.Bindings(scope); len(own) > 0 {
+			sections = append(sections, help.Section{Title: title, Bindings: toBindings(own)})
+		}
+		sections = append(sections, help.Section{Title: "Global", Bindings: toBindings(reg.Bindings(keymap.ScopeGlobal))})
+	}
 	m.helpModal = help.NewModal(title, sections, keys, m.st)
 	m.overlay = overlayHelp
 	return m

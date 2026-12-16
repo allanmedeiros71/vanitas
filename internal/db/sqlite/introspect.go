@@ -331,6 +331,31 @@ func (in introspector) Constraints(ctx context.Context, ref db.ObjectRef) ([]db.
 	return append(out, scanChecks(create)...), nil
 }
 
+// DDL returns the stored CREATE statement of the table or view, then those of its indexes.
+// Automatic indexes have no stored statement and are skipped.
+func (in introspector) DDL(ctx context.Context, ref db.ObjectRef) (string, error) {
+	if err := checkMain(ref.Database, ref.Schema); err != nil {
+		return "", err
+	}
+	var stmts []string
+	// The table or view first (type 'index' sorts last), then its indexes by name.
+	err := in.each(ctx, `SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL
+		AND ((type IN ('table', 'view') AND name = ?1) OR (type = 'index' AND tbl_name = ?1))
+		ORDER BY type = 'index', name`, func(r *sql.Rows) error {
+		var s string
+		err := r.Scan(&s)
+		stmts = append(stmts, s+";")
+		return err
+	}, ref.Name)
+	if err != nil {
+		return "", err
+	}
+	if len(stmts) == 0 {
+		return "", fmt.Errorf("sqlite: %w: %s", db.ErrObjectNotFound, ref)
+	}
+	return strings.Join(stmts, "\n\n"), nil
+}
+
 // EstimatedRowCount reads the row count ANALYZE stored in sqlite_stat1; known is false when
 // the table was never analysed.
 func (in introspector) EstimatedRowCount(ctx context.Context, ref db.ObjectRef) (int64, bool, error) {

@@ -35,6 +35,7 @@ type Settings struct {
 	Theme          string            `toml:"theme"`
 	VimMode        bool              `toml:"vim_mode"`
 	PageSize       int               `toml:"page_size"`
+	MaxColumnWidth int               `toml:"max_column_width"`
 	QueryTimeout   Duration          `toml:"query_timeout"`
 	Zebra          bool              `toml:"zebra"`
 	FKDisplay      bool              `toml:"fk_display"`
@@ -50,6 +51,7 @@ func DefaultSettings() Settings {
 		Theme:          "vanitas",
 		VimMode:        true,
 		PageSize:       500,
+		MaxColumnWidth: 40,
 		Zebra:          true,
 		FKDisplay:      true,
 		Mouse:          true,
@@ -91,6 +93,9 @@ func LoadSettings(path string) (Settings, []string, error) {
 	}
 	if s.PageSize < 1 || s.PageSize > maxPageSize {
 		return Settings{}, nil, fmt.Errorf("%s: page_size must be between 1 and %d, got %d", base, maxPageSize, s.PageSize)
+	}
+	if s.MaxColumnWidth < 4 || s.MaxColumnWidth > 500 {
+		return Settings{}, nil, fmt.Errorf("%s: max_column_width must be between 4 and 500, got %d", base, s.MaxColumnWidth)
 	}
 	var warnings []string
 	und := md.Undecoded()

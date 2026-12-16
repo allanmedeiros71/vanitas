@@ -32,7 +32,7 @@ func TestDefaultsKnowsEveryScope(t *testing.T) {
 	r := Defaults()
 	for _, s := range []Scope{
 		"global", "explorer", "editor.normal", "editor.insert",
-		"grid", "connpicker", "help", "leader", "prompt",
+		"grid", "table", "tabs", "connpicker", "help", "leader", "prompt",
 	} {
 		if !r.known(s) {
 			t.Errorf("scope %q is not known", s)
@@ -105,15 +105,120 @@ func TestDefaultsTable(t *testing.T) {
 			t.Errorf("Actions(%s) = %+v, want %+v", s, got, w)
 		}
 	}
-	if got := r.Actions(ScopeGrid); got != nil {
-		t.Errorf("Actions(grid) = %+v, want none", got)
+}
+
+func TestDefaultsPhase3Scopes(t *testing.T) {
+	t.Parallel()
+	type ak struct {
+		id   string
+		desc string
+		keys []string
+	}
+	want := map[Scope][]ak{
+		ScopeExplorer: {
+			{"up", "up", []string{"up", "k"}},
+			{"down", "down", []string{"down", "j"}},
+			{"expand", "expand", []string{"right", "l"}},
+			{"collapse", "collapse", []string{"left", "h"}},
+			{"open_node", "open", []string{"enter"}},
+			{"filter", "filter", []string{"/"}},
+			{"reload", "reload", []string{"R"}},
+			{"first", "first line", []string{"g g"}},
+			{"last", "last line", []string{"G"}},
+		},
+		ScopeGrid: {
+			{"left", "left", []string{"left", "h"}},
+			{"down", "down", []string{"down", "j"}},
+			{"up", "up", []string{"up", "k"}},
+			{"right", "right", []string{"right", "l"}},
+			{"next_column", "next column", []string{"w"}},
+			{"prev_column", "prev column", []string{"b"}},
+			{"first_column", "first column", []string{"0"}},
+			{"last_column", "last column", []string{"$"}},
+			{"first_row", "first row", []string{"g g"}},
+			{"last_row", "last row", []string{"G"}},
+			{"half_page_down", "half page down", []string{"ctrl+d"}},
+			{"half_page_up", "half page up", []string{"ctrl+u"}},
+			{"cell_view", "view", []string{"v", "enter"}},
+			{"copy", "copy", []string{"y"}},
+			{"find", "find", []string{"ctrl+f"}},
+			{"wider", "wider column", []string{"+"}},
+			{"narrower", "narrower column", []string{"-"}},
+			{"sort_asc", "sort asc", []string{"K"}},
+			{"sort_desc", "sort desc", []string{"J"}},
+		},
+		ScopeTable: {
+			{"records", "records", []string{"1"}},
+			{"columns", "columns", []string{"2"}},
+			{"constraints", "constraints", []string{"3"}},
+			{"foreign_keys", "foreign keys", []string{"4"}},
+			{"indexes", "indexes", []string{"5"}},
+			{"where", "where", []string{"/"}},
+			{"next_page", "next page", []string{">"}},
+			{"prev_page", "prev page", []string{"<"}},
+			{"count", "count", []string{"#"}},
+			{"copy_ddl", "copy DDL", []string{"D"}},
+		},
+		ScopeTabs: {
+			{"prev_tab", "prev tab", []string{"["}},
+			{"next_tab", "next tab", []string{"]"}},
+			{"first_tab", "first tab", []string{"{"}},
+			{"last_tab", "last tab", []string{"}"}},
+			{"close_tab", "close tab", []string{"X"}},
+		},
+	}
+	r := Defaults()
+	for s, list := range want {
+		var w []Action
+		for _, a := range list {
+			w = append(w, Action{ID: a.id, Scope: s, Desc: a.desc, Keys: a.keys})
+		}
+		if got := r.Actions(s); !reflect.DeepEqual(got, w) {
+			t.Errorf("Actions(%s) = %+v, want %+v", s, got, w)
+		}
+	}
+}
+
+func TestIsPrefix(t *testing.T) {
+	t.Parallel()
+	r := Defaults()
+	for _, tc := range []struct {
+		scope Scope
+		key   string
+		want  bool
+	}{
+		{ScopeExplorer, "g", true},
+		{ScopeGrid, "g", true},
+		{ScopeGrid, "h", false},
+		{ScopeGrid, "g g", false},
+		{ScopeGrid, "", false},
+		{ScopeTable, "g", false},
+	} {
+		if got := r.IsPrefix(tc.scope, tc.key); got != tc.want {
+			t.Errorf("IsPrefix(%s, %q) = %v, want %v", tc.scope, tc.key, got, tc.want)
+		}
+	}
+	if id, ok := r.Match(ScopeGrid, "g g"); id != "first_row" || !ok {
+		t.Errorf(`Match(grid, "g g") = %q, %v`, id, ok)
+	}
+}
+
+func TestIsPrefixFollowsOverrides(t *testing.T) {
+	t.Parallel()
+	r := Defaults()
+	r.Apply(Overrides{ScopeGrid: {"first_row": {"none"}}, ScopeExplorer: {"first": {"g"}}})
+	if r.IsPrefix(ScopeGrid, "g") {
+		t.Error("grid: g is still a prefix after unbinding first_row")
+	}
+	if r.IsPrefix(ScopeExplorer, "g") {
+		t.Error("explorer: g is still a prefix after rebinding first to g")
 	}
 }
 
 func TestScopesOnlyWithActionsInOrder(t *testing.T) {
 	t.Parallel()
 	got := Defaults().Scopes()
-	want := []Scope{ScopeGlobal, ScopeConnPicker, ScopeConnForm, ScopeHelp, ScopeLeader, ScopePrompt, ScopeConfirm}
+	want := []Scope{ScopeGlobal, ScopeExplorer, ScopeGrid, ScopeTable, ScopeTabs, ScopeConnPicker, ScopeConnForm, ScopeHelp, ScopeLeader, ScopePrompt, ScopeConfirm}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Scopes() = %v, want %v", got, want)
 	}

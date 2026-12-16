@@ -8,14 +8,14 @@ Feature: Connection session
     And a copy of the SQLite seed database named "seed.db"
     And a terminal of 120x40
 
-  @R-01 @R-13 @T-02-08
+  @R-01 @R-03 @R-13 @T-03-04
   Scenario: Open a saved connection with -c
     Given a new saved connection "notes" for the SQLite file "seed.db"
     When I start vanitas with "-c notes"
     And the connection finishes
     Then the screen shows "vanitas ─ conn: notes ─ db: seed.db"
     And the status bar contains "connected to notes · SQLite 3."
-    And the explorer shows "SQLite 3."
+    And the explorer shows "▾ main"
     And the screen matches the golden file "session_connected"
 
   @R-01 @R-13 @T-02-08

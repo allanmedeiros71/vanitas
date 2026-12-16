@@ -115,7 +115,8 @@ func (in introspector) Columns(ctx context.Context, ref db.ObjectRef) ([]db.Colu
 		       (row_number() OVER (ORDER BY a.attnum))::int,
 		       format_type(a.atttypid, a.atttypmod),
 		       NOT a.attnotnull,
-		       pg_get_expr(d.adbin, d.adrelid)
+		       pg_get_expr(d.adbin, d.adrelid),
+		       coalesce(col_description(a.attrelid, a.attnum), '')
 		  FROM pg_attribute a
 		  JOIN pg_class c ON c.oid = a.attrelid
 		  JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -123,7 +124,7 @@ func (in introspector) Columns(ctx context.Context, ref db.ObjectRef) ([]db.Colu
 		 WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped
 		 ORDER BY a.attnum`, func(r pgx.Rows) error {
 		var ci db.ColumnInfo
-		if err := r.Scan(&ci.Name, &ci.Position, &ci.DBType, &ci.Nullable, &ci.Default); err != nil {
+		if err := r.Scan(&ci.Name, &ci.Position, &ci.DBType, &ci.Nullable, &ci.Default, &ci.Comment); err != nil {
 			return err
 		}
 		out = append(out, ci)

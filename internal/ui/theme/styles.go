@@ -20,6 +20,9 @@ type Styles struct {
 	TitleProduction lipgloss.Style
 	// StatusSuccess is a status line that reports something that worked.
 	StatusSuccess lipgloss.Style
+	// Accent, Header, Zebra, Null, TabActive and TabInactive style the results grid, the table
+	// view and the tab bar.
+	Accent, Header, Zebra, Null, TabActive, TabInactive lipgloss.Style
 
 	edge, edgeFocused lipgloss.Style
 	thickFocus        bool
@@ -50,6 +53,12 @@ func NewStyles(t Theme, noColor bool) Styles {
 		StatusError:     fg("error"),
 		ModalTitle:      fg("accent").Bold(true),
 		Selected:        plain.Reverse(true),
+		Accent:          fg("accent"),
+		Header:          fg("fg").Bold(true),
+		Zebra:           plain,
+		Null:            fg("null"),
+		TabActive:       fg("focus").Bold(true),
+		TabInactive:     fg("muted"),
 		edge:            fg("border"),
 		edgeFocused:     fg("focus"),
 		thickFocus:      noColor,
@@ -60,6 +69,7 @@ func NewStyles(t Theme, noColor bool) Styles {
 	if noColor {
 		s.PanelFocused = plain.Border(thick)
 		s.Modal = plain.Border(thick)
+		s.Null = plain.Faint(true)
 		return s
 	}
 	s.App = plain.Background(c(t, "bg")).Foreground(c(t, "fg"))
@@ -67,6 +77,7 @@ func NewStyles(t Theme, noColor bool) Styles {
 	s.PanelFocused = plain.Border(rounded).BorderForeground(c(t, "focus"))
 	s.Modal = plain.Border(rounded).BorderForeground(c(t, "focus"))
 	s.Selected = plain.Background(c(t, "selection"))
+	s.Zebra = plain.Background(c(t, "zebra"))
 	return s
 }
 

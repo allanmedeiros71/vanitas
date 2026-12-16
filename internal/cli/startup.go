@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/allanmedeiros71/vanitas/internal/app"
+	"github.com/allanmedeiros71/vanitas/internal/clipboard"
 	"github.com/allanmedeiros71/vanitas/internal/config"
 	"github.com/allanmedeiros71/vanitas/internal/conn"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
@@ -119,6 +120,7 @@ func prepare(paths config.Paths, sa startArgs, getenv func(string) string) (app.
 	if err != nil {
 		return app.Options{}, nil, err
 	}
+	opts.Clipboard = clipboard.FromEnv(getenv)
 	if err := attachConnections(&opts, paths, sa); err != nil {
 		closeLog()
 		return app.Options{}, nil, err

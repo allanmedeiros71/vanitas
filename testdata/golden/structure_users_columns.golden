@@ -1,0 +1,40 @@
+vanitas ─ conn: $DIR/seed.db ─ db: seed.db                                                                              
+╭─Explorer───────────────────╮ users                                                                                    
+│ ▾ main                     │╭─Results────────────────────────────────────────────────────────────────────────────────╮
+│   ▾ tables (5)             ││1 Records  2 Columns  3 Constraints  4 FKs  5 Indexes                                   │
+│     ▸ events               ││Name        │ Type          │ Nullable │ Default │ PK │ Comment                         │
+│     ▸ order_items          ││id          │ INTEGER       │ no       │         │ ✓  │                                 │
+│     ▸ orders               ││team_id     │ INTEGER       │ yes      │         │    │                                 │
+│     ▸ teams                ││email       │ VARCHAR(120)  │ no       │         │    │                                 │
+│›    ▸ users                ││name        │ VARCHAR(80)   │ no       │         │    │                                 │
+│   ▸ views (1)              ││balance     │ DECIMAL(12,2) │ no       │ 0       │    │                                 │
+│   ▸ triggers (1)           ││external_id │ TEXT          │ yes      │         │    │                                 │
+│                            ││profile     │ TEXT          │ yes      │         │    │                                 │
+│                            ││avatar      │ BLOB          │ yes      │         │    │                                 │
+│                            ││created_at  │ TIMESTAMP     │ no       │         │    │                                 │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                                        
+/ where  K/J sort  >/< page  # count  v view  y copy  1-5 views  ? help                                                 

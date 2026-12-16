@@ -136,10 +136,11 @@ func (m Model) onConnected(msg connectResultMsg) (Model, tea.Cmd) {
 	m.pending = nil
 	m.status = fmt.Sprintf("connected to %s · %s %s", msg.name, msg.info.Product, msg.info.Version)
 	m.statusKind = statusSuccess
+	m, start := m.startExplorer(msg.conn, msg.info, msg.target)
 	if old.conn != nil {
-		return m, closeCmd(old.conn, old.name)
+		return m, tea.Batch(closeCmd(old.conn, old.name), start)
 	}
-	return m, nil
+	return m, start
 }
 
 // tagsOf renders the flags of a connection for the title bar.
@@ -188,6 +189,7 @@ func (m Model) disconnect() (Model, tea.Cmd) {
 	}
 	old := m.session
 	m.session = session{}
+	m = m.resetExplorer()
 	m.status, m.statusKind = "disconnected from "+old.name, statusInfo
 	return m, closeCmd(old.conn, old.name)
 }
@@ -203,6 +205,7 @@ func (m Model) onDisconnected(msg disconnectedMsg) Model {
 
 // Close closes the open connection, if any. The program calls it once it has stopped.
 func (m Model) Close() error {
+	m.explorer.Close()
 	if m.session.conn == nil {
 		return nil
 	}
@@ -219,12 +222,4 @@ func (m Model) titleText() string {
 		s += " ─ db: " + d
 	}
 	return s
-}
-
-// explorerBody is the text of the explorer panel until the catalog tree exists.
-func (m Model) explorerBody() string {
-	if m.session.conn == nil {
-		return "No connection"
-	}
-	return m.session.info.Product + " " + m.session.info.Version
 }

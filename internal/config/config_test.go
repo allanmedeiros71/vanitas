@@ -158,7 +158,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "settings.toml")
 	want := Settings{
-		Theme: "nord", VimMode: false, PageSize: 42, QueryTimeout: Duration{90 * time.Second},
+		Theme: "nord", VimMode: false, PageSize: 42, MaxColumnWidth: 30, QueryTimeout: Duration{90 * time.Second},
 		Zebra: false, FKDisplay: false, Mouse: false, ExternalEditor: "nvim",
 		DisplayColumns: map[string]string{"public.users": "name"},
 		ThemeOverrides: map[string]string{"accent": "#112233"},
