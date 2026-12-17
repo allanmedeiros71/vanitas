@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/allanmedeiros71/vanitas/internal/db"
+	"github.com/allanmedeiros71/vanitas/internal/db/mysql"
 )
 
 func openSession(t *testing.T, c db.Conn) db.Session {
@@ -239,6 +240,63 @@ func TestSessionClose(t *testing.T) {
 			t.Errorf("run after close = %v", err)
 		}
 		s.Cancel() // after close: no-op
+	})
+}
+
+func TestSessionCancelledOpen(t *testing.T) {
+	eachServer(t, func(t *testing.T, srv server) {
+		c := open(t, srv, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		s, err := c.(db.SessionOpener).OpenSession(ctx, "")
+		if err == nil {
+			_ = s.Close()
+			t.Fatal("session opened with a cancelled context")
+		}
+		if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "mysql: ") {
+			t.Errorf("error = %v", err)
+		}
+	})
+}
+
+func TestSessionBrokenAfterSlowKill(t *testing.T) {
+	eachServer(t, func(t *testing.T, srv server) {
+		c := open(t, srv, nil)
+		s := openSession(t, c)
+		if _, err := s.Run(context.Background(), "SET @x = 5"); err != nil {
+			t.Fatal(err)
+		}
+		out := make(chan error, 1)
+		go func() {
+			res, err := s.Run(context.Background(), "SELECT SLEEP(34)")
+			if err == nil && res.Rows != nil {
+				_, err = res.Rows.Next(context.Background(), 1)
+				_ = res.Rows.Close()
+			}
+			out <- err
+		}()
+		time.Sleep(500 * time.Millisecond)
+		start := time.Now()
+		mysql.BreakRun(s) // the watchdog fires: the pinned connection is closed
+		select {
+		case err := <-out:
+			if err == nil {
+				t.Error("statement on a closed connection succeeded")
+			}
+			if d := time.Since(start); d > time.Second {
+				t.Errorf("returned %v after the watchdog", d)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("Run did not return after the connection was closed")
+		}
+		// The next run pins a new connection: the session variable is gone.
+		if got := sessionScalar(t, s, "SELECT @x IS NULL"); got != "1" {
+			t.Errorf("@x after a broken session = %q, want NULL (new connection)", got)
+		}
+		mysql.BreakRun(s) // nothing runs: no-op
+		if got := sessionScalar(t, s, "SELECT 1"); got != "1" {
+			t.Errorf("SELECT 1 = %q", got)
+		}
 	})
 }
 

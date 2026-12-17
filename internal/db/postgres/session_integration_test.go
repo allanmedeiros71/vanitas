@@ -237,6 +237,18 @@ func TestSessionOtherDatabase(t *testing.T) {
 	}
 }
 
+func TestSessionMissingDatabase(t *testing.T) {
+	c := open(t, nil)
+	s, err := c.(db.SessionOpener).OpenSession(context.Background(), "no_such_db")
+	if err == nil {
+		_ = s.Close()
+		t.Fatal("session opened on a missing database")
+	}
+	if !strings.HasPrefix(err.Error(), "postgres: ") || !strings.Contains(err.Error(), "3D000") {
+		t.Errorf("error = %v", err)
+	}
+}
+
 func TestSessionAfterConnClose(t *testing.T) {
 	c := open(t, nil)
 	_ = c.Close()

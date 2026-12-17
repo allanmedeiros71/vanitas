@@ -108,6 +108,42 @@ func TestSessionRunError(t *testing.T) {
 	}
 }
 
+func TestSessionStepError(t *testing.T) {
+	t.Parallel()
+	s := openSession(t, openSeed(t, false))
+	ctx := context.Background()
+	if _, err := s.Run(ctx, "CREATE TABLE uniq (n INTEGER PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Run(ctx, "INSERT INTO uniq VALUES (1), (1)")
+	if err == nil || !strings.HasPrefix(err.Error(), "sqlite: ") || !strings.Contains(err.Error(), "UNIQUE") {
+		t.Fatalf("duplicate insert = %+v %v", res, err)
+	}
+	if got := sessionScalar(t, s, "SELECT count(*) FROM uniq"); got != "0" {
+		t.Errorf("uniq = %s, want 0 (statement rolled back)", got)
+	}
+}
+
+func TestSessionCancelledContext(t *testing.T) {
+	t.Parallel()
+	c := openSeed(t, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if s, err := c.OpenSession(ctx, ""); err == nil || !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "sqlite: ") {
+		if s != nil {
+			_ = s.Close()
+		}
+		t.Fatalf("open with a cancelled context = %v", err)
+	}
+	s := openSession(t, c)
+	if _, err := s.Run(ctx, "SELECT 1"); err == nil || !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "sqlite: ") {
+		t.Errorf("run with a cancelled context = %v", err)
+	}
+	if got := sessionScalar(t, s, "SELECT 2"); got != "2" {
+		t.Errorf("after a cancelled run SELECT 2 = %s", got)
+	}
+}
+
 func TestSessionCancelByContext(t *testing.T) {
 	t.Parallel()
 	s := openSession(t, openSeed(t, false))
