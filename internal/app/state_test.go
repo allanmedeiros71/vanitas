@@ -148,7 +148,8 @@ func TestDisconnectSavesTheTextTypedJustBefore(t *testing.T) {
 }
 
 func TestSwitchSavesTheOldTabsAndRestoresTheNewOnes(t *testing.T) {
-	t.Parallel()
+	// not parallel: it compares the process-wide count of open sessions, which parallel tests change
+
 	m := send(started(t, tabTarget("st-sw1", "one")), ctrlKey('t'))
 	oldKey := m.stateKey
 	m = paste(m, "select 'in the old one'")
@@ -236,7 +237,8 @@ func TestTableTabActiveSavesTheLastQueryTabAsActive(t *testing.T) {
 }
 
 func TestACorruptStateFileIsReportedAndLeftUntouched(t *testing.T) {
-	t.Parallel()
+	// not parallel: it compares the process-wide count of open sessions, which parallel tests change
+
 	tg := tabTarget("st-corrupt", "")
 	opts := testOptions(t, "vanitas")
 	opts.Start.Target = &tg
