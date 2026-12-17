@@ -85,13 +85,13 @@ func (m Model) View(width, height int, focused bool) string {
 		} else {
 			line = strings.Repeat(" ", gw+1)
 		}
-		out[row] = fit(line, width)
+		out[row] = fitWidth(line, width)
 	}
 	return strings.Join(out, "\n")
 }
 
-// fit pads or cuts a styled line to exactly n cells.
-func fit(s string, n int) string {
+// fitWidth pads or cuts a styled line to exactly n cells.
+func fitWidth(s string, n int) string {
 	w := ansi.StringWidth(s)
 	if w > n {
 		return ansi.Truncate(s, n, "")
