@@ -64,6 +64,16 @@ func (h *stateHolder) queueRun(p pendingRun) {
 	h.pmu.Unlock()
 }
 
+// dropPending forgets the queued statements of key.
+func (h *stateHolder) dropPending(key string) {
+	if h == nil {
+		return
+	}
+	h.pmu.Lock()
+	h.pending = slices.DeleteFunc(h.pending, func(p pendingRun) bool { return p.key == key })
+	h.pmu.Unlock()
+}
+
 // flushHistory writes the queued statements, oldest first. It never creates state.db for nothing:
 // only a queued statement opens it.
 func (h *stateHolder) flushHistory() error {

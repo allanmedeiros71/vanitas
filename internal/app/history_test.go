@@ -263,6 +263,25 @@ func TestDeletingAConnectionForgetsItsHistoryAndBuffers(t *testing.T) {
 	}
 }
 
+func TestDeletingTheOpenConnectionStopsTheSessionWritingUnderItsName(t *testing.T) {
+	t.Parallel()
+	m := queryModel(t, "h-gone")
+	key := m.stateKey
+	m, _ = edit(m, ran("select queued", true)) // queued, not yet written
+	m = paste(m, "select 1")
+	m = send(m, deletedMsg{name: key})
+	if m.stateKey != "" {
+		t.Fatalf("state key %q after deleting the open connection", m.stateKey)
+	}
+	m = send(m, ran("select after", true), persistTickMsg{gen: m.persistGen})
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if b, h := rowsOf(t, m, key); b != 0 || h != 0 {
+		t.Errorf("state.db keeps %d buffers, %d entries for the deleted connection", b, h)
+	}
+}
+
 func TestRenamingAConnectionMovesItsHistoryAndBuffers(t *testing.T) {
 	t.Parallel()
 	m := seeded(t, "notes")

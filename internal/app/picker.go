@@ -214,6 +214,11 @@ func (m Model) onDeleted(msg deletedMsg) (Model, tea.Cmd) {
 	if msg.warning != "" {
 		m.status, m.statusKind = m.status+" · "+msg.warning, statusWarning
 	}
+	if m.stateKey == msg.name {
+		// the open connection no longer exists: the live session stops writing under its name
+		m.state.dropPending(msg.name)
+		m.stateKey = ""
+	}
 	return m, m.state.forgetCmd(msg.name)
 }
 

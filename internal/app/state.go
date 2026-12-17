@@ -266,9 +266,9 @@ func (m Model) afterUpdate(old Model, msg tea.Msg, cmd tea.Cmd) (tea.Model, tea.
 	case stateErrMsg:
 		text := strings.TrimPrefix(msg.err.Error(), "state.db: ")
 		m.status, m.statusKind = "could not open state.db: "+text, statusWarning
-	case connSavedMsg:
-		// a rename moves the key of the open connection: it is not a switch, and the old key's rows
-		// are moved by the rename itself
+	case connSavedMsg, deletedMsg:
+		// a rename moves the key of the open connection and a delete drops it: neither is a
+		// switch, and the old key's rows are moved or forgotten by their own command
 		old.stateKey = m.stateKey
 	}
 	if m.session.conn == nil {
