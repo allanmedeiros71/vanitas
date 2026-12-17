@@ -66,6 +66,13 @@ func Split(sql, dialect string) []Statement {
 func At(sql, dialect string, offset int) (Statement, bool) {
 	segs := scan(sql, kindOf(dialect))
 	offset = max(0, min(offset, len(sql)))
+	for _, s := range segs[:len(segs)-1] { // the last segment has no terminating ';'
+		if s.end == offset {
+			if st, ok := s.statement(sql); ok {
+				return st, true
+			}
+		}
+	}
 	idx := segmentAt(segs, offset)
 	if st, ok := segs[idx].statement(sql); ok {
 		return st, true
