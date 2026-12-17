@@ -204,6 +204,10 @@ func (r *runner) execute(ctx context.Context, cancel context.CancelFunc, cfg Con
 	}
 	outs := make([]outcome, 0, len(stmts))
 	for i, sql := range stmts {
+		if i > 0 && ctx.Err() != nil {
+			outs = append(outs, outcome{stmt: sql, err: ctx.Err()})
+			break
+		}
 		o := r.exec(ctx, cancel, cfg, sql, i == len(stmts)-1)
 		outs = append(outs, o)
 		if o.err != nil {
