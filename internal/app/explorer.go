@@ -15,8 +15,8 @@ import (
 // Action ids of the explorer scope used by its footer.
 const (
 	actOpenNode = "open_node"
-	actExpand   = "expand"
-	actCollapse = "collapse"
+	actSelect   = "select"
+	actInsert   = "insert"
 	actFilter   = "filter"
 	actReload   = "reload"
 )
@@ -46,6 +46,9 @@ func (m Model) resetExplorer() Model {
 
 // onExplorerMsg routes the explorer's own messages; a failed load shows in the status bar.
 func (m Model) onExplorerMsg(msg tea.Msg) (Model, tea.Cmd) {
+	if next, cmd, ok := m.onQuickSearchMsg(msg); ok {
+		return next, cmd
+	}
 	var gen int
 	switch msg := msg.(type) {
 	case explorer.LoadedMsg:
@@ -99,11 +102,8 @@ func (m Model) explorerFooter() []key.Binding {
 		}
 	}
 	add(find(keymap.ScopeExplorer, actOpenNode))
-	if ek, _ := find(keymap.ScopeExplorer, actExpand); ek != "" {
-		if ck, _ := find(keymap.ScopeExplorer, actCollapse); ck != "" {
-			add(ek+"/"+ck, "expand/collapse")
-		}
-	}
+	add(find(keymap.ScopeExplorer, actSelect))
+	add(find(keymap.ScopeExplorer, actInsert))
 	add(find(keymap.ScopeExplorer, actFilter))
 	add(find(keymap.ScopeExplorer, actReload))
 	add(find(keymap.ScopeGlobal, actLeader))

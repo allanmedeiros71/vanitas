@@ -10,6 +10,7 @@ import (
 
 	"github.com/allanmedeiros71/vanitas/internal/db"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
+	"github.com/allanmedeiros71/vanitas/internal/ui/editor"
 	"github.com/allanmedeiros71/vanitas/internal/ui/grid"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
 	"github.com/allanmedeiros71/vanitas/internal/ui/querytab"
@@ -125,7 +126,11 @@ func (m Model) nextQueryTitle() string {
 }
 
 // newQueryTab opens an empty query tab with the editor focused.
-func (m Model) newQueryTab() Model {
+func (m Model) newQueryTab() Model { return m.openQueryTab("", "") }
+
+// openQueryTab opens a query tab holding text, its cursor at the end, whose session opens in
+// database ("" = the connected one, D-56), with the editor focused.
+func (m Model) openQueryTab(database, text string) Model {
 	if m.session.conn == nil {
 		m.status, m.statusKind = "not connected", statusInfo
 		return m
@@ -133,9 +138,12 @@ func (m Model) newQueryTab() Model {
 	cfg := querytab.Config{
 		Title:    m.nextQueryTitle(),
 		Conn:     m.session.conn,
+		Database: database,
 		Grid:     grid.Options{MaxColumnWidth: m.opts.Settings.MaxColumnWidth, Zebra: m.opts.Settings.Zebra},
 		Styles:   m.st,
 		Registry: m.registry(),
+		Text:     text,
+		Cursor:   editor.Pos{Col: len(text)}, // clamped to the end of the text
 	}
 	if d, ok := db.Lookup(m.driver); ok {
 		cfg.Dialect = d.Dialect()
@@ -159,6 +167,8 @@ func (m Model) queryAction(id string) (Model, tea.Cmd) {
 		return m.maximizePanel(), nil
 	case actHistory:
 		return m.historyAction()
+	case actQuickSearch:
+		return m.quickSearchAction(), nil
 	case actCancelQuery:
 		if q, _, ok := m.activeQuery(); ok {
 			q, cmd := q.Cancel()
@@ -198,6 +208,8 @@ func (m Model) editorAction(id string) (Model, tea.Cmd) {
 		return m.withActiveQuery(q), cmd
 	case actHistory:
 		return m.historyAction()
+	case actQuickSearch:
+		return m.quickSearchAction(), nil
 	}
 	return m, nil
 }

@@ -128,13 +128,12 @@ func TestEditorAltOneFocusesExplorer(t *testing.T) {
 	}
 }
 
-func TestHistoryAndSearchKeysAreQuietFromTheExplorer(t *testing.T) {
+func TestSearchKeyOpensTheQuickSearchFromTheExplorer(t *testing.T) {
 	t.Parallel()
+	// ctrl+h opens the history modal since T-04-09 and ctrl+p the quick search since T-04-10
 	m := presses(queryModel(t, "q-quiet"), "alt+1")
-	before := m.status
-	// ctrl+h opens the history modal since T-04-09; only the search key is still quiet
 	m = send(m, ctrlKey('p'))
-	if m.status != before || m.statusKind == statusError || m.overlay != overlayNone {
+	if _, open := m.QuickSearchLines(); !open || m.statusKind == statusError || m.overlay != overlayModal {
 		t.Errorf("status %q kind %d overlay %d", m.status, m.statusKind, m.overlay)
 	}
 }

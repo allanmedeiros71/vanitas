@@ -171,6 +171,9 @@ func (w *tuiWorld) explorerFinishes() error {
 	if err := w.finish(); err != nil {
 		return err
 	}
+	if err := w.settle(); err != nil { // loads parked in background (scenarios with asyncAfter)
+		return err
+	}
 	for _, line := range w.explorerLines() {
 		if strings.Contains(line, "Loading") {
 			return fmt.Errorf("the explorer is still loading:\n%s", w.screen())
@@ -201,7 +204,8 @@ func (w *tuiWorld) otherProgramCreates(table, file string) error {
 		return err
 	}
 	defer func() { _ = sdb.Close() }()
-	_, err = sdb.Exec("CREATE TABLE " + table + " (id INTEGER PRIMARY KEY)")
+	quoted := `"` + strings.ReplaceAll(table, `"`, `""`) + `"` // a name like "we ird" needs it
+	_, err = sdb.Exec("CREATE TABLE " + quoted + " (id INTEGER PRIMARY KEY)")
 	return err
 }
 
@@ -335,6 +339,9 @@ func (w *tuiWorld) mainAreaLoading() bool {
 
 func (w *tuiWorld) tableTabFinishes() error {
 	if err := w.finish(); err != nil {
+		return err
+	}
+	if err := w.settle(); err != nil {
 		return err
 	}
 	if w.mainAreaLoading() {
