@@ -198,7 +198,7 @@ func TestQueryFooters(t *testing.T) {
 		t.Errorf("editor footer %q", got)
 	}
 	m = presses(m, "alt+3")
-	if got := footerText(m); got != "alt+2 editor  ? help" {
+	if got := footerText(m); got != "v view  y copy  alt+2 editor  ? help" {
 		t.Errorf("results footer %q", got)
 	}
 }

@@ -156,7 +156,13 @@ func (m Model) queryAction(id string) (Model, tea.Cmd) {
 		return m.newQueryTab(), nil
 	case actMaximize:
 		return m.maximizePanel(), nil
-	case actRunBuffer, actCancelQuery:
+	case actCancelQuery:
+		if q, _, ok := m.activeQuery(); ok {
+			q, cmd := q.Cancel()
+			return m.withActiveQuery(q), cmd
+		}
+		m.status, m.statusKind = "no query tab", statusInfo
+	case actRunBuffer:
 		if !m.activeQueryOK() {
 			m.status, m.statusKind = "no query tab", statusInfo
 		}
@@ -166,12 +172,66 @@ func (m Model) queryAction(id string) (Model, tea.Cmd) {
 
 // editorAction runs an editor.insert action the app owns.
 func (m Model) editorAction(id string) (Model, tea.Cmd) {
-	if id == actMaximize {
-		if q, _, ok := m.activeQuery(); ok {
-			return m.withActiveQuery(q.ToggleMaximize(querytab.PaneEditor)), nil
-		}
+	q, _, ok := m.activeQuery()
+	if !ok {
+		return m, nil
+	}
+	switch id {
+	case actMaximize:
+		return m.withActiveQuery(q.ToggleMaximize(querytab.PaneEditor)), nil
+	case actRun:
+		m.status, m.statusKind = "", statusInfo
+		q, cmd := q.Run()
+		return m.withActiveQuery(q), cmd
+	case actCancel:
+		q, cmd := q.Cancel()
+		return m.withActiveQuery(q), cmd
 	}
 	return m, nil
+}
+
+// onQueryMsg routes a message to the query tab it names; an unknown tab (closed meanwhile) drops it.
+func (m Model) onQueryMsg(msg querytab.Msg) (Model, tea.Cmd) {
+	i := slices.IndexFunc(m.tabs, func(t workTab) bool { return t.query && t.q.ID() == msg.TabID() })
+	if i < 0 {
+		return m, nil
+	}
+	tabs := slices.Clone(m.tabs)
+	var cmd tea.Cmd
+	tabs[i].q, cmd = tabs[i].q.Update(msg)
+	m.tabs = tabs
+	return m, cmd
+}
+
+// onQueryStatus shows a short message of a query tab in the status bar.
+func (m Model) onQueryStatus(msg querytab.StatusMsg) Model {
+	m.status, m.statusKind = msg.Text, statusInfo
+	if msg.Error {
+		m.statusKind = statusError
+	}
+	return m
+}
+
+// QueryRunning reports whether the active query tab is running a statement (read-only view for
+// tests).
+func (m Model) QueryRunning() bool {
+	q, _, ok := m.activeQuery()
+	return ok && q.Running()
+}
+
+// resultsKey gives a key of the results pane of a query tab to its grid when it takes it, else to
+// the tabs scope and global.
+func (m Model) resultsKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	q, i, _ := m.activeQuery()
+	if q.ResultsCaptures(msg) {
+		tabs := slices.Clone(m.tabs)
+		var cmd tea.Cmd
+		tabs[i].q, cmd = q.ResultsUpdate(msg)
+		m.tabs = tabs
+		return m, cmd
+	}
+	next, cmd := m.dispatch(msg, []keymap.Scope{keymap.ScopeTabs, keymap.ScopeGlobal}, tabHandlers)
+	return next.(Model), cmd
 }
 
 // maximizePanel toggles the maximize of the focused pane; with the explorer focused it maximizes
@@ -259,10 +319,11 @@ func (m Model) editorFooter() []key.Binding {
 		[2]string{in, actHistory}, [2]string{in, actQuickSearch}, [2]string{g, actFocusGrid})
 }
 
-// resultsFooter is the footer of the results of a query tab; the grid keys come with T-04-06/07.
+// resultsFooter is the footer of the results of a query tab.
 func (m Model) resultsFooter() []key.Binding {
-	g := string(keymap.ScopeGlobal)
-	return footerOf(m.registry(), [2]string{g, actFocusEditor}, [2]string{g, actHelp})
+	g, gr := string(keymap.ScopeGlobal), string(keymap.ScopeGrid)
+	return footerOf(m.registry(), [2]string{gr, actCellView}, [2]string{gr, actCopy},
+		[2]string{g, actFocusEditor}, [2]string{g, actHelp})
 }
 
 // queryHelp is the help sections of a query tab.

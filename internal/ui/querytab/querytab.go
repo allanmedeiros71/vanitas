@@ -1,5 +1,5 @@
-// Package querytab is the query tab: the SQL editor above the results panel (S-16). Running
-// queries is wired in later tasks; the shell only lays the two panels out.
+// Package querytab is the query tab: the SQL editor above the results panel (S-16), and the
+// session its statements run on.
 package querytab
 
 import (
@@ -43,6 +43,16 @@ type Model struct {
 	cfg Config
 	ed  editor.Model
 	max Pane
+
+	r       *runner // shared by the copies of the model
+	dname   string  // dialect name
+	running bool
+	seq     int // grows on every run and cancel; a result of an older run is dropped
+	frame   int
+	grid    grid.Model
+	hasGrid bool
+	body    string // results text when the statement had no rows
+	segment string // status segment of the last run
 }
 
 // New builds a query tab with its editor.
@@ -55,7 +65,7 @@ func New(cfg Config) Model {
 		Dialect: name, Styles: cfg.Styles, Registry: cfg.Registry, Placeholder: editorPlaceholder,
 	})
 	ed = ed.SetText(cfg.Text).SetCursor(cfg.Cursor)
-	return Model{cfg: cfg, ed: ed}
+	return Model{cfg: cfg, ed: ed, r: &runner{}, dname: name}
 }
 
 // ID is the tab id.
@@ -104,8 +114,11 @@ func (m Model) editorPanel(width, height int, focus Pane) string {
 
 func (m Model) resultsPanel(width, height int, focus Pane) string {
 	body := m.cfg.Styles.Muted.Render("No results")
+	switch {
+	case m.hasGrid:
+		body = m.grid.View(max(width-2, 0), max(height-2, 0))
+	case m.body != "":
+		body = m.body
+	}
 	return m.cfg.Styles.RenderPanel("Results", body, width, height, focus == PaneResults)
 }
-
-// Close releases what the tab holds; nothing yet.
-func (m Model) Close() {}

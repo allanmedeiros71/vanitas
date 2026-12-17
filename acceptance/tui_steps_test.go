@@ -34,11 +34,15 @@ type tuiWorld struct {
 	lastPress time.Duration   // wall time of the last "I press" (the harness runs commands inside it)
 	keystroke []time.Duration // wall time of each keystroke of "measuring each keystroke"
 	clip      *fakeClipboard  // the fake system clipboard, nil when the scenario has none
+
+	pressStart   time.Time // start of the last "I press"
+	baseSessions int       // query sessions open when the scenario started
 }
 
 // press records how long the key took, commands included.
 func (w *tuiWorld) press(s string) error {
 	start := time.Now()
+	w.pressStart = start
 	err := w.sessionWorld.press(s)
 	w.lastPress = time.Since(start)
 	return err
