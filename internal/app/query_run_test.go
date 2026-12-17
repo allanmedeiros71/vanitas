@@ -61,7 +61,10 @@ func startRun(t *testing.T, m Model) (Model, <-chan tea.Msg) {
 	out := make(chan tea.Msg, 1)
 	go func() {
 		if b, ok := cmd().(tea.BatchMsg); ok {
-			out <- b[0]()
+			// the run returns its outcome message with the RanMsgs of the history
+			if inner, ok := b[0]().(tea.BatchMsg); ok {
+				out <- inner[0]()
+			}
 		}
 	}()
 	return m, out

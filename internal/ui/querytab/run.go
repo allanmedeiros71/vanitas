@@ -55,6 +55,7 @@ type outcome struct {
 	isRows    bool
 	affected  int64
 	err       error
+	started   time.Time // zero when the statement never reached the database
 	elapsed   time.Duration
 }
 
@@ -72,6 +73,17 @@ type moreMsg struct {
 	rows     [][]db.Value
 	eof      bool
 	err      error
+}
+
+// RanMsg reports one statement that reached the database, for the history: its text, when it
+// started, how long it took and whether it succeeded. It never carries rows or an error text, and
+// it is never dropped for an old run: a cancelled statement is recorded when its goroutine returns.
+type RanMsg struct {
+	Tab     int
+	Text    string
+	Started time.Time
+	Elapsed time.Duration
+	OK      bool
 }
 
 // TabID implements Msg.
@@ -224,6 +236,7 @@ func (r *runner) execute(ctx context.Context, cancel context.CancelFunc, cfg Con
 func (r *runner) exec(ctx context.Context, cancel context.CancelFunc, cfg Config, sql string, last bool) (o outcome) {
 	o.stmt = sql
 	start := time.Now()
+	o.started = start
 	defer func() { o.elapsed = time.Since(start) }()
 	s, err := r.ensureSession(ctx, cfg)
 	if err != nil {
@@ -355,9 +368,24 @@ func (m Model) start(stmts []string) (Model, tea.Cmd) {
 	start := time.Now()
 	run := func() tea.Msg {
 		outs := r.execute(ctx, cancel, cfg, stmts)
-		return doneMsg{tab: cfg.ID, seq: seq, outs: outs, n: len(stmts), elapsed: time.Since(start)}
+		done := doneMsg{tab: cfg.ID, seq: seq, outs: outs, n: len(stmts), elapsed: time.Since(start)}
+		return ranBatch(done)
 	}
 	return m, tea.Batch(run, m.tickCmd())
+}
+
+// ranBatch is the done message with one RanMsg per statement that reached the database, in run
+// order.
+func ranBatch(done doneMsg) tea.BatchMsg {
+	batch := tea.BatchMsg{func() tea.Msg { return done }}
+	for _, o := range done.outs {
+		if o.started.IsZero() {
+			continue
+		}
+		ran := RanMsg{Tab: done.tab, Text: o.stmt, Started: o.started, Elapsed: o.elapsed, OK: o.err == nil}
+		batch = append(batch, func() tea.Msg { return ran })
+	}
+	return batch
 }
 
 func (m Model) tickCmd() tea.Cmd {

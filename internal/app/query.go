@@ -149,14 +149,16 @@ func (m Model) newQueryTab() Model {
 	return m
 }
 
-// queryAction runs an action of the query tab from a global or leader key. Running, history and
-// search come with later tasks.
+// queryAction runs an action of the query tab from a global or leader key. Search comes with a
+// later task.
 func (m Model) queryAction(id string) (Model, tea.Cmd) {
 	switch id {
 	case actNewQueryTab:
 		return m.newQueryTab(), nil
 	case actMaximize:
 		return m.maximizePanel(), nil
+	case actHistory:
+		return m.historyAction()
 	case actCancelQuery:
 		if q, _, ok := m.activeQuery(); ok {
 			q, cmd := q.Cancel()
@@ -194,6 +196,8 @@ func (m Model) editorAction(id string) (Model, tea.Cmd) {
 	case actCancel:
 		q, cmd := q.Cancel()
 		return m.withActiveQuery(q), cmd
+	case actHistory:
+		return m.historyAction()
 	}
 	return m, nil
 }
