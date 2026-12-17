@@ -42,6 +42,10 @@ type stateHolder struct {
 	err      error // the error of the one open attempt; never retried
 	reported bool  // err was already shown to the user
 	closed   bool
+
+	pmu     sync.Mutex   // guards pending
+	wmu     sync.Mutex   // serializes the writes of the history
+	pending []pendingRun // statements run and not yet written to the history
 }
 
 // get returns the open store. Without a store yet it opens one, unless create is false and the
@@ -262,6 +266,10 @@ func (m Model) afterUpdate(old Model, msg tea.Msg, cmd tea.Cmd) (tea.Model, tea.
 	case stateErrMsg:
 		text := strings.TrimPrefix(msg.err.Error(), "state.db: ")
 		m.status, m.statusKind = "could not open state.db: "+text, statusWarning
+	case connSavedMsg:
+		// a rename moves the key of the open connection: it is not a switch, and the old key's rows
+		// are moved by the rename itself
+		old.stateKey = m.stateKey
 	}
 	if m.session.conn == nil {
 		m.stateKey = ""
@@ -339,6 +347,9 @@ func (m Model) restoredConfig(id int, b state.Buffer) querytab.Config {
 
 // flush saves the query tabs synchronously; the program calls it through Close, after it stopped.
 func (m Model) flush() {
+	if err := m.state.flushHistory(); err != nil {
+		slog.Debug("save history", "err", fmt.Sprint(err))
+	}
 	if m.stateKey == "" {
 		return
 	}

@@ -83,11 +83,32 @@ func typed(t *testing.T, cfg Config, text string) Model {
 // finish runs the Cmd of Run (the run, not the tick) and feeds the outcome back.
 func finish(t *testing.T, m Model, cmd tea.Cmd) (Model, tea.Cmd) {
 	t.Helper()
+	done, _ := runBatch(cmd)
+	return m.Update(done)
+}
+
+// runBatch runs the Cmd of Run (the tick excluded): the run returns a batch holding its outcome
+// message first, then one RanMsg per statement that reached the database.
+func runBatch(cmd tea.Cmd) (done tea.Msg, ran []RanMsg) {
 	msg := cmd()
 	if b, ok := msg.(tea.BatchMsg); ok {
 		msg = b[0]()
 	}
-	return m.Update(msg)
+	b, ok := msg.(tea.BatchMsg)
+	if !ok {
+		return msg, nil
+	}
+	for i, c := range b {
+		switch v := c().(type) {
+		case RanMsg:
+			ran = append(ran, v)
+		default:
+			if i == 0 {
+				done = v
+			}
+		}
+	}
+	return done, ran
 }
 
 func statusOf(t *testing.T, cmd tea.Cmd) StatusMsg {
@@ -273,7 +294,7 @@ func TestStaleResultIsDropped(t *testing.T) {
 	sess := &fakeSession{run: rowsResult(1)}
 	m := typed(t, Config{ID: 1, Conn: &fakeConn{sess: sess}}, "select 1")
 	m, cmd := m.Run()
-	stale := cmd().(tea.BatchMsg)[0]()
+	stale, _ := runBatch(cmd)
 	m.seq++
 	next, out := m.Update(stale)
 	if _, ok := next.Snapshot(); ok || out != nil || !next.Running() {
@@ -313,7 +334,7 @@ func TestCancelReturnsAtOnce(t *testing.T) {
 	var late tea.Msg
 	lateDone := make(chan struct{})
 	go func() {
-		late = cmd().(tea.BatchMsg)[0]()
+		late, _ = runBatch(cmd)
 		close(lateDone)
 	}()
 	<-started

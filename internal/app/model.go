@@ -93,7 +93,8 @@ type Model struct {
 	picker         connpicker.Model
 	pickerOpen     bool // the picker replaces the body; overlays still open over it
 	confirm        confirm.Model
-	deleting       string // the connection the delete confirmation is for
+	deleting       string      // the connection the delete confirmation is for
+	confirming     confirmKind // the question the confirm dialog asks
 	form           connpicker.Form
 	formOpen       bool // the connection form replaces the picker
 	explorer       explorer.Model
@@ -130,8 +131,13 @@ func (m Model) Focused() string { return panelNames[m.focus] }
 
 // Update implements tea.Model: the update, then the saving and restoring of the query tabs.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	next, cmd := m.update(msg)
-	return next.(Model).afterUpdate(m, msg, cmd)
+	next, cmd, ok := m.onHistoryMsg(msg)
+	if !ok {
+		var n tea.Model
+		n, cmd = m.update(msg)
+		next = n.(Model)
+	}
+	return next.afterUpdate(m, msg, cmd)
 }
 
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -164,7 +170,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case testResultMsg:
 		m = m.onTested(msg)
 	case deletedMsg:
-		m = m.onDeleted(msg)
+		return m.onDeleted(msg)
 	default:
 		// the table tabs' messages, then the explorer's own (loads, ticks); anything else is ignored
 		return m.onTableMsg(msg)
