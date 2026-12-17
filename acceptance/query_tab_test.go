@@ -20,7 +20,7 @@ func queryWorld(t *testing.T, w *tuiWorld) {
 }
 
 func TestQueryTabFeature(t *testing.T) {
-	runFeatureTasks(t, "query_tab", []string{"@T-04-02", "@T-04-05", "@T-04-06"}, func(sc *godog.ScenarioContext) {
+	runFeature(t, "query_tab", func(sc *godog.ScenarioContext) {
 		w := &tuiWorld{}
 		sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
 			queryWorld(t, w)

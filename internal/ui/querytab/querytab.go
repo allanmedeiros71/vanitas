@@ -49,10 +49,10 @@ type Model struct {
 	running bool
 	seq     int // grows on every run and cancel; a result of an older run is dropped
 	frame   int
-	grid    grid.Model
-	hasGrid bool
-	body    string // results text when the statement had no rows
-	segment string // status segment of the last run
+	subs    []sub // the result sub-tabs; never modified in place, the copies of the model share it
+	active  int   // index into subs
+	stale   bool  // the status segment is hidden (a cancelled run)
+	loading bool  // a batch of rows is being read
 }
 
 // New builds a query tab with its editor.
@@ -113,12 +113,6 @@ func (m Model) editorPanel(width, height int, focus Pane) string {
 }
 
 func (m Model) resultsPanel(width, height int, focus Pane) string {
-	body := m.cfg.Styles.Muted.Render("No results")
-	switch {
-	case m.hasGrid:
-		body = m.grid.View(max(width-2, 0), max(height-2, 0))
-	case m.body != "":
-		body = m.body
-	}
+	body := m.resultsBody(max(width-2, 0), max(height-2, 0))
 	return m.cfg.Styles.RenderPanel("Results", body, width, height, focus == PaneResults)
 }

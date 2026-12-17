@@ -45,17 +45,37 @@ type StatusMsg struct {
 // TickMsg advances the spinner while a statement runs.
 type TickMsg struct{ Tab, Seq int }
 
-// doneMsg is the outcome of a run.
+// outcome is what one statement of a run produced.
+type outcome struct {
+	stmt      string
+	columns   []db.Column
+	rows      [][]db.Value
+	more      bool // the last statement's result is still open on the session
+	truncated bool // a result cut at the first batch because another statement follows
+	isRows    bool
+	affected  int64
+	err       error
+	elapsed   time.Duration
+}
+
+// doneMsg is the outcome of a run: one outcome per statement that ran, of n in the list.
 type doneMsg struct {
 	tab, seq int
-	columns  []db.Column
-	rows     [][]db.Value
-	more     bool
-	affected int64
-	isRows   bool
-	err      error
+	outs     []outcome
+	n        int
 	elapsed  time.Duration
 }
+
+// moreMsg is the next batch of the open result.
+type moreMsg struct {
+	tab, seq int
+	rows     [][]db.Value
+	eof      bool
+	err      error
+}
+
+// TabID implements Msg.
+func (m moreMsg) TabID() int { return m.tab }
 
 // TabID implements Msg.
 func (m TickMsg) TabID() int { return m.Tab }
@@ -68,6 +88,7 @@ type runner struct {
 	mu         sync.Mutex // serializes the session operations
 	rows       db.Rows    // the open result, when more rows may follow (guarded by mu)
 	rowsCancel context.CancelFunc
+	rowsCtx    context.Context //nolint:containedctx // the run's context, for the later batches of its open result
 
 	cmu    sync.Mutex // guards the fields below; never held during I/O
 	sess   db.Session
@@ -113,7 +134,7 @@ func (r *runner) closeResult() {
 	}
 	if r.rowsCancel != nil {
 		r.rowsCancel()
-		r.rowsCancel = nil
+		r.rowsCancel, r.rowsCtx = nil, nil
 	}
 }
 
@@ -167,55 +188,98 @@ func (r *runner) ensureSession(ctx context.Context, cfg Config) (db.Session, err
 	return s, nil
 }
 
-// execute runs sql on the session; it never touches the model.
-func (r *runner) execute(ctx context.Context, cancel context.CancelFunc, cfg Config, sql string) (d doneMsg) {
+// execute runs the statements in order on the session and stops at the first error; it never
+// touches the model. The context is shared, so the result left open (the last statement's) keeps
+// it alive; otherwise it is released at the end.
+func (r *runner) execute(ctx context.Context, cancel context.CancelFunc, cfg Config, stmts []string) []outcome {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.isClosed() {
 		cancel()
-		d.err = context.Canceled
-		return d
+		return []outcome{{stmt: stmts[0], err: context.Canceled}}
 	}
 	if r.rows != nil {
 		r.cancelSession()
 		r.closeResult()
 	}
-	keep := false
-	defer func() {
-		if !keep {
-			cancel()
+	outs := make([]outcome, 0, len(stmts))
+	for i, sql := range stmts {
+		if i > 0 && ctx.Err() != nil {
+			outs = append(outs, outcome{stmt: sql, err: ctx.Err()})
+			break
 		}
-	}()
+		o := r.exec(ctx, cancel, cfg, sql, i == len(stmts)-1)
+		outs = append(outs, o)
+		if o.err != nil {
+			break
+		}
+	}
+	if r.rows == nil {
+		cancel()
+	}
+	return outs
+}
+
+// exec runs one statement; mu must be held. Only the last statement of a list keeps its rows open.
+func (r *runner) exec(ctx context.Context, cancel context.CancelFunc, cfg Config, sql string, last bool) (o outcome) {
+	o.stmt = sql
+	start := time.Now()
+	defer func() { o.elapsed = time.Since(start) }()
 	s, err := r.ensureSession(ctx, cfg)
 	if err != nil {
-		d.err = err
-		return d
+		o.err = err
+		return o
 	}
 	res, err := s.Run(ctx, sql)
 	if err != nil {
-		d.err = err
-		return d
+		o.err = err
+		return o
 	}
 	if res.Rows == nil {
-		d.affected = res.RowsAffected
-		return d
+		o.affected = res.RowsAffected
+		return o
 	}
-	d.isRows = true
-	d.columns = res.Rows.Columns()
+	o.isRows = true
+	o.columns = res.Rows.Columns()
 	rows, err := res.Rows.Next(ctx, firstRows)
 	if err != nil && !errors.Is(err, io.EOF) {
 		_ = res.Rows.Close()
-		d.err, d.isRows = err, false
-		return d
+		o.err, o.isRows = err, false
+		return o
 	}
-	d.rows = rows
-	if len(rows) < firstRows {
+	o.rows = rows
+	switch {
+	case len(rows) < firstRows:
 		_ = res.Rows.Close()
-		return d
+	case !last:
+		// Another statement follows on this session: stop the rest of this result.
+		s.Cancel()
+		_ = res.Rows.Close()
+		o.truncated = true
+	default:
+		o.more = true
+		r.rows, r.rowsCancel, r.rowsCtx = res.Rows, cancel, ctx
 	}
-	d.more, keep = true, true
-	r.rows, r.rowsCancel = res.Rows, cancel
-	return d
+	return o
+}
+
+// loadMore reads the next batch of the open result and closes it at the end.
+func (r *runner) loadMore() (rows [][]db.Value, eof bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.rows == nil {
+		return nil, true, nil
+	}
+	rows, err = r.rows.Next(r.rowsCtx, firstRows)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.closeResult()
+		return nil, true, err
+	}
+	if err != nil || len(rows) < firstRows {
+		r.closeResult()
+		return rows, true, nil
+	}
+	return rows, false, nil
 }
 
 // rowsText is "1 row" or "<n> rows".
@@ -246,29 +310,43 @@ func statusCmd(tab int, text string, isErr bool) tea.Cmd {
 	return func() tea.Msg { return StatusMsg{Tab: tab, Text: text, Error: isErr} }
 }
 
-// statement is the SQL to run: the first statement of the selection, else the one under the
+// statements are the SQL texts to run: every statement of the selection, else the one under the
 // cursor.
-func (m Model) statement() (string, bool) {
+func (m Model) statements() []string {
 	if sel, ok := m.ed.Selection(); ok {
-		if st := sqlparse.Split(sel, m.dname); len(st) > 0 {
-			return st[0].Text, true
-		}
-		return "", false
+		return texts(sqlparse.Split(sel, m.dname))
 	}
 	st, ok := sqlparse.At(m.ed.Text(), m.dname, m.ed.CursorOffset())
-	return st.Text, ok
+	if !ok {
+		return nil
+	}
+	return []string{st.Text}
+}
+
+func texts(st []sqlparse.Statement) []string {
+	out := make([]string, len(st))
+	for i, s := range st {
+		out[i] = s.Text
+	}
+	return out
 }
 
 // Run runs the selection or the statement under the cursor on the tab's session.
-func (m Model) Run() (Model, tea.Cmd) {
+func (m Model) Run() (Model, tea.Cmd) { return m.start(m.statements()) }
+
+// RunAll runs every statement of the buffer in order, stopping at the first error (D-53).
+func (m Model) RunAll() (Model, tea.Cmd) {
+	return m.start(texts(sqlparse.Split(m.ed.Text(), m.dname)))
+}
+
+func (m Model) start(stmts []string) (Model, tea.Cmd) {
 	if m.running {
 		return m, statusCmd(m.cfg.ID, "a query is already running", false)
 	}
-	sql, ok := m.statement()
-	if !ok {
+	if len(stmts) == 0 {
 		return m, statusCmd(m.cfg.ID, "nothing to run", false)
 	}
-	m.running = true
+	m.running, m.loading = true, false
 	m.seq++
 	m.frame = 0
 	r, cfg, seq := m.r, m.cfg, m.seq
@@ -276,9 +354,8 @@ func (m Model) Run() (Model, tea.Cmd) {
 	r.setRun(cancel)
 	start := time.Now()
 	run := func() tea.Msg {
-		d := r.execute(ctx, cancel, cfg, sql)
-		d.tab, d.seq, d.elapsed = cfg.ID, seq, time.Since(start)
-		return d
+		outs := r.execute(ctx, cancel, cfg, stmts)
+		return doneMsg{tab: cfg.ID, seq: seq, outs: outs, n: len(stmts), elapsed: time.Since(start)}
 	}
 	return m, tea.Batch(run, m.tickCmd())
 }
@@ -294,7 +371,7 @@ func (m Model) Cancel() (Model, tea.Cmd) {
 		return m, nil
 	}
 	m.r.cancelRun()
-	m.running, m.segment = false, ""
+	m.running, m.stale = false, true
 	m.seq++
 	r, id := m.r, m.cfg.ID
 	return m, func() tea.Msg {
@@ -326,44 +403,19 @@ func (m Model) CloseWait(d time.Duration) {
 // Running reports whether a statement is running.
 func (m Model) Running() bool { return m.running }
 
-// StatusSegments are the segments of the app status bar: the spinner while running, else the
-// outcome of the last run.
-func (m Model) StatusSegments() []string {
-	switch {
-	case m.running:
-		return []string{frames[m.frame] + " running…"}
-	case m.segment != "":
-		return []string{m.segment}
-	}
-	return nil
-}
+// Loading reports whether a batch of rows is being loaded.
+func (m Model) Loading() bool { return m.loading }
 
-// Snapshot is the grid of the results; false without one.
-func (m Model) Snapshot() (grid.Snapshot, bool) {
-	if !m.hasGrid {
-		return grid.Snapshot{}, false
-	}
-	return m.grid.Snapshot(), true
-}
-
-// ResultsCaptures reports whether the results pane takes k.
-func (m Model) ResultsCaptures(k tea.KeyPressMsg) bool { return m.hasGrid && m.grid.Captures(k) }
-
-// ResultsUpdate gives a message to the results grid.
-func (m Model) ResultsUpdate(msg tea.Msg) (Model, tea.Cmd) {
-	if !m.hasGrid {
-		return m, nil
-	}
-	var cmd tea.Cmd
-	m.grid, cmd = m.grid.Update(msg)
-	return m, cmd
-}
-
-// Update handles the messages of the tab: the outcome of a run and the spinner ticks.
+// Update handles the messages of the tab: the outcome of a run, the next batch of rows, a client
+// sort and the spinner ticks.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case doneMsg:
 		return m.onDone(msg)
+	case moreMsg:
+		return m.onMore(msg)
+	case grid.SortMsg:
+		return m.onSort(msg), nil
 	case TickMsg:
 		if !m.running || msg.Seq != m.seq {
 			return m, nil
@@ -374,26 +426,11 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) onDone(d doneMsg) (Model, tea.Cmd) {
-	if !m.running || d.seq != m.seq {
-		return m, nil
+// loadMoreCmd reads the next batch off the update loop.
+func (m Model) loadMoreCmd() tea.Cmd {
+	r, id, seq := m.r, m.cfg.ID, m.seq
+	return func() tea.Msg {
+		rows, eof, err := r.loadMore()
+		return moreMsg{tab: id, seq: seq, rows: rows, eof: eof, err: err}
 	}
-	m.running = false
-	if d.err != nil {
-		return m, statusCmd(m.cfg.ID, d.err.Error(), true)
-	}
-	t := elapsedText(d.elapsed)
-	if !d.isRows {
-		m.body, m.hasGrid = affectedText(d.affected), false
-		m.segment = m.body + " · " + t
-		return m, nil
-	}
-	m.grid = grid.New(m.cfg.Styles, m.cfg.Registry, m.cfg.Grid).SetData(d.columns, d.rows)
-	m.hasGrid, m.body = true, ""
-	if d.more {
-		m.segment = fmt.Sprintf("%d+ rows · %s", firstRows, t)
-	} else {
-		m.segment = rowsText(len(d.rows)) + " · " + t
-	}
-	return m, nil
 }

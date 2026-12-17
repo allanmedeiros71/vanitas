@@ -199,6 +199,39 @@ func TestLeaderZWithoutAQueryTab(t *testing.T) {
 	}
 }
 
+func TestRunAllGivesSubTabsAndTheNumberKeysSwitchThem(t *testing.T) {
+	t.Parallel()
+	m := sized(queryModel(t, "qr-all"), 120, 40)
+	m = send(m, tea.PasteMsg{Content: "select 1; select 2;"}, tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt})
+	if !strings.Contains(screen(m), "1 result 1  2 result 2") {
+		t.Fatalf("no sub-tab line:\n%s", screen(m))
+	}
+	m = presses(m, "alt+3", "2", "9", "J")
+	snap, ok := m.GridSnapshot()
+	if !ok || snap.Rows[0][0].Text != "3" {
+		t.Errorf("grid %v after J: %+v", ok, snap.Rows)
+	}
+	if got, _ := m.Status(); !strings.Contains(got, "sort: id desc") {
+		t.Errorf("status %q", got)
+	}
+	m.Close() //nolint:errcheck // releases the session
+}
+
+func TestLeaderARunsTheBuffer(t *testing.T) {
+	t.Parallel()
+	m := sized(queryModel(t, "qr-leadera"), 120, 40)
+	m = send(m, tea.PasteMsg{Content: "select 1; select 2;"})
+	m = presses(m, "alt+3", "space", "a")
+	if !strings.Contains(screen(m), "1 result 1  2 result 2") {
+		t.Errorf("leader a did not run the buffer:\n%s", screen(m))
+	}
+	m.Close() //nolint:errcheck // releases the session
+	none := presses(started(t, tabTarget("qr-leadera-none", "")), "space", "a")
+	if got, _ := none.Status(); got != "no query tab" {
+		t.Errorf("status %q", got)
+	}
+}
+
 func TestRunShowsRowsAndTheResultsKeys(t *testing.T) {
 	t.Parallel()
 	m := queryModel(t, "qr-rows")
@@ -221,7 +254,7 @@ func TestRunShowsRowsAndTheResultsKeys(t *testing.T) {
 	if snap, _ := m.GridSnapshot(); snap.Row != 1 {
 		t.Errorf("row %d after j", snap.Row)
 	}
-	if got := footerText(m); got != "v view  y copy  alt+2 editor  ? help" {
+	if got := footerText(m); got != "K/J sort  v view  y copy  1-9 results  alt+2 editor  ? help" {
 		t.Errorf("results footer %q", got)
 	}
 	m.Close() //nolint:errcheck // releases the session

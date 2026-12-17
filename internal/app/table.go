@@ -220,6 +220,10 @@ func (m Model) onTabStatus(msg tabletab.StatusMsg) Model {
 func (m Model) onGridMsg(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case grid.SortMsg:
+		if q, _, ok := m.activeQuery(); ok {
+			q, cmd := q.Update(msg)
+			return m.withActiveQuery(q), cmd
+		}
 		if m.hasTab() {
 			return m.updateTab(m.activeTab, msg)
 		}
