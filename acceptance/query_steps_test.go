@@ -30,6 +30,8 @@ func registerQuerySteps(sc *godog.ScenarioContext, w *tuiWorld) {
 // registerQueryRunSteps adds the steps that run statements; only the query tab features use them.
 func registerQueryRunSteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	text := `"((?:[^"\\]|\\.)*)"`
+	sc.Step(`^the results do not show `+text+`$`, w.resultsLack)
+	sc.Step(`^the results finish loading$`, w.resultsFinishLoading)
 	sc.Step(`^the query finishes$`, w.queryFinishes)
 	sc.Step(`^the query finishes within 1 second$`, w.queryFinishesWithinSecond)
 	sc.Step(`^I select the text `+text+` in the editor$`, w.selectInEditor)
@@ -207,6 +209,19 @@ func (w *tuiWorld) resultsShow(t string) error {
 		}
 	}
 	return fmt.Errorf("the results do not show %q:\n%s", unescape(t), w.screen())
+}
+
+// resultsLack is the opposite of resultsShow.
+func (w *tuiWorld) resultsLack(t string) error {
+	if w.resultsShow(t) == nil {
+		return fmt.Errorf("the results show %q:\n%s", unescape(t), w.screen())
+	}
+	return nil
+}
+
+// resultsFinishLoading waits until no batch of rows is being read.
+func (w *tuiWorld) resultsFinishLoading() error {
+	return w.drain(func() bool { return !w.model.QueryLoading() }, drainTimeout)
 }
 
 // pressKey sends a key that parseKey does not know.

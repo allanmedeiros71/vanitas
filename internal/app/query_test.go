@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
+	"github.com/allanmedeiros71/vanitas/internal/ui/querytab"
 )
 
 func ctrlKey(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r, Mod: tea.ModCtrl} }
@@ -144,8 +145,12 @@ func TestRunAllKeysDoNotTypeInTheEditor(t *testing.T) {
 	if text, _ := m.EditorText(); text != "" {
 		t.Errorf("editor text %q", text)
 	}
-	if next, cmd := m.editorAction(actRunAll); cmd != nil || next.status != m.status {
-		t.Errorf("run_all did something: %v %q", cmd, next.status)
+	_, cmd := m.editorAction(actRunAll)
+	if cmd == nil {
+		t.Fatal("run_all on an empty buffer must say so")
+	}
+	if s, ok := cmd().(querytab.StatusMsg); !ok || s.Text != "nothing to run" {
+		t.Errorf("run_all status %+v", s)
 	}
 }
 
@@ -198,7 +203,7 @@ func TestQueryFooters(t *testing.T) {
 		t.Errorf("editor footer %q", got)
 	}
 	m = presses(m, "alt+3")
-	if got := footerText(m); got != "v view  y copy  alt+2 editor  ? help" {
+	if got := footerText(m); got != "K/J sort  v view  y copy  1-9 results  alt+2 editor  ? help" {
 		t.Errorf("results footer %q", got)
 	}
 }

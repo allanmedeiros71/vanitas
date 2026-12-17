@@ -27,7 +27,8 @@ const (
 	actRunAll      = "run_all"
 	actCancel      = "cancel"
 
-	queryPrefix = "query "
+	queryPrefix  = "query "
+	resultPrefix = "result_"
 )
 
 // editorAppActions are the editor.insert actions the app handles; the editor keeps the rest.
@@ -163,9 +164,12 @@ func (m Model) queryAction(id string) (Model, tea.Cmd) {
 		}
 		m.status, m.statusKind = "no query tab", statusInfo
 	case actRunBuffer:
-		if !m.activeQueryOK() {
-			m.status, m.statusKind = "no query tab", statusInfo
+		if q, _, ok := m.activeQuery(); ok {
+			m.status, m.statusKind = "", statusInfo
+			q, cmd := q.RunAll()
+			return m.withActiveQuery(q), cmd
 		}
+		m.status, m.statusKind = "no query tab", statusInfo
 	}
 	return m, nil
 }
@@ -182,6 +186,10 @@ func (m Model) editorAction(id string) (Model, tea.Cmd) {
 	case actRun:
 		m.status, m.statusKind = "", statusInfo
 		q, cmd := q.Run()
+		return m.withActiveQuery(q), cmd
+	case actRunAll:
+		m.status, m.statusKind = "", statusInfo
+		q, cmd := q.RunAll()
 		return m.withActiveQuery(q), cmd
 	case actCancel:
 		q, cmd := q.Cancel()
@@ -219,6 +227,13 @@ func (m Model) QueryRunning() bool {
 	return ok && q.Running()
 }
 
+// QueryLoading reports whether the active query tab is reading a batch of rows (read-only view for
+// tests).
+func (m Model) QueryLoading() bool {
+	q, _, ok := m.activeQuery()
+	return ok && q.Loading()
+}
+
 // resultsKey gives a key of the results pane of a query tab to its grid when it takes it, else to
 // the tabs scope and global.
 func (m Model) resultsKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
@@ -229,6 +244,11 @@ func (m Model) resultsKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		tabs[i].q, cmd = q.ResultsUpdate(msg)
 		m.tabs = tabs
 		return m, cmd
+	}
+	if id, ok := m.registry().Match(keymap.ScopeQuery, msg.String()); ok {
+		if n, err := strconv.Atoi(strings.TrimPrefix(id, resultPrefix)); err == nil && q.HasResult(n) {
+			return m.withActiveQuery(q.SelectResult(n)), nil
+		}
 	}
 	next, cmd := m.dispatch(msg, []keymap.Scope{keymap.ScopeTabs, keymap.ScopeGlobal}, tabHandlers)
 	return next.(Model), cmd
@@ -322,8 +342,19 @@ func (m Model) editorFooter() []key.Binding {
 // resultsFooter is the footer of the results of a query tab.
 func (m Model) resultsFooter() []key.Binding {
 	g, gr := string(keymap.ScopeGlobal), string(keymap.ScopeGrid)
-	return footerOf(m.registry(), [2]string{gr, actCellView}, [2]string{gr, actCopy},
-		[2]string{g, actFocusEditor}, [2]string{g, actHelp})
+	reg := m.registry()
+	var out []key.Binding
+	pair := func(scope keymap.Scope, a, b, sep, desc string) {
+		ka, _ := keyOf(reg, scope, a)
+		kb, _ := keyOf(reg, scope, b)
+		if ka != "" && kb != "" {
+			out = append(out, key.NewBinding(key.WithHelp(ka+sep+kb, desc)))
+		}
+	}
+	pair(keymap.ScopeGrid, actSortAsc, actSortDesc, "/", "sort")
+	out = append(out, footerOf(reg, [2]string{gr, actCellView}, [2]string{gr, actCopy})...)
+	pair(keymap.ScopeQuery, resultPrefix+"1", resultPrefix+"9", "-", "results")
+	return append(out, footerOf(reg, [2]string{g, actFocusEditor}, [2]string{g, actHelp})...)
 }
 
 // queryHelp is the help sections of a query tab.

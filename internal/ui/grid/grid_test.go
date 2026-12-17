@@ -284,6 +284,53 @@ func TestFind(t *testing.T) {
 	}
 }
 
+func TestAppendRowsKeepsTheCellAndTheWidths(t *testing.T) {
+	t.Parallel()
+	m := newGrid(t, Options{}, 5)
+	m, _ = do(m, "l", "j", "j")
+	before := m.Snapshot()
+	more := [][]db.Value{{txt("6"), txt("a-much-longer-email-than-before@example.test")}}
+	next := m.AppendRows(more)
+	snap := next.Snapshot()
+	if len(snap.Rows) != 6 || snap.Row != before.Row || snap.Col != before.Col {
+		t.Fatalf("rows %d cell %d,%d want 6 rows at %d,%d", len(snap.Rows), snap.Row, snap.Col, before.Row, before.Col)
+	}
+	if got := snap.Rows[5][1].Text; got == snap.Rows[5][1].Full {
+		t.Errorf("the width must stay the one of the first rows, cell %q", got)
+	}
+	if len(m.Snapshot().Rows) != 5 {
+		t.Error("AppendRows changed the receiver")
+	}
+}
+
+func TestAppendRowsAppliesTheFind(t *testing.T) {
+	t.Parallel()
+	m := newGrid(t, Options{}, 3)
+	m, _ = do(m, "ctrl+f")
+	m = typeText(m, "zzz")
+	m = m.AppendRows([][]db.Value{{txt("4"), txt("zzz@example.test")}, {txt("5"), txt("other")}})
+	if rows := m.Snapshot().Rows; len(rows) != 1 || rows[0][0].Full != "4" {
+		t.Errorf("rows %+v", rows)
+	}
+	if st, _ := m.FindStatus(); st != "1 of 5 rows match" {
+		t.Errorf("status %q", st)
+	}
+}
+
+func TestAtLastRow(t *testing.T) {
+	t.Parallel()
+	if New(styles(t, false), keymap.Defaults(), Options{}).AtLastRow() {
+		t.Error("an empty grid has no last row")
+	}
+	m := newGrid(t, Options{}, 3)
+	for i, want := range []bool{false, false, true} {
+		if got := m.AtLastRow(); got != want {
+			t.Errorf("row %d: %v", i, got)
+		}
+		m, _ = do(m, "j")
+	}
+}
+
 func TestFindEditing(t *testing.T) {
 	t.Parallel()
 	m := newGrid(t, Options{}, 40)

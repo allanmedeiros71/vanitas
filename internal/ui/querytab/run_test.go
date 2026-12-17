@@ -370,9 +370,9 @@ func TestCloseCancelsRunAndClosesSession(t *testing.T) {
 		t.Errorf("closed %d cancelled %d open %d (before %d)", sess.closed.Load(), sess.cancelled.Load(), OpenSessions(), before)
 	}
 	// a run after close opens nothing
-	late := m.r.execute(context.Background(), func() {}, m.cfg, "select 1")
-	if late.err == nil || OpenSessions() != before {
-		t.Errorf("run after close: err %v open %d", late.err, OpenSessions())
+	late := m.r.execute(context.Background(), func() {}, m.cfg, []string{"select 1"})
+	if late[0].err == nil || OpenSessions() != before {
+		t.Errorf("run after close: err %v open %d", late[0].err, OpenSessions())
 	}
 }
 
