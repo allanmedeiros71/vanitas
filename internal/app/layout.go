@@ -6,6 +6,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/allanmedeiros71/vanitas/internal/ui/querytab"
 )
 
 // Minimum terminal size the shell lays out for.
@@ -56,6 +58,9 @@ func (m Model) body(g geometry) string {
 	if m.overlay == overlayPrompt {
 		return m.prompt.View(m.width, g.bodyH)
 	}
+	if m.overlay == overlayModal {
+		return m.modal.View(m.width, g.bodyH)
+	}
 	out := m.mainArea(g)
 	if !m.explorerHidden {
 		explorer := m.st.RenderPanel("Explorer", m.explorerView(g.explorerW-2, g.bodyH-2), g.explorerW, g.bodyH, m.focus == panelExplorer)
@@ -70,10 +75,20 @@ func (m Model) body(g geometry) string {
 // mainArea is the tab bar line and the panels: the active table tab, or the phase 1 placeholders.
 func (m Model) mainArea(g geometry) string {
 	results := m.focus == panelResults
+	if q, _, ok := m.activeQuery(); ok {
+		pane := querytab.PaneNone
+		switch m.focus {
+		case panelEditor:
+			pane = querytab.PaneEditor
+		case panelResults:
+			pane = querytab.PaneResults
+		}
+		return lipgloss.JoinVertical(lipgloss.Left, m.tabBar(g.mainW), q.View(g.mainW, g.bodyH-1, pane))
+	}
 	if m.hasTab() {
 		return lipgloss.JoinVertical(lipgloss.Left,
 			m.tabBar(g.mainW),
-			m.st.RenderPanel("Results", m.tabs[m.activeTab].View(g.mainW-2, g.bodyH-3), g.mainW, g.bodyH-1, results),
+			m.st.RenderPanel("Results", m.tabs[m.activeTab].table.View(g.mainW-2, g.bodyH-3), g.mainW, g.bodyH-1, results),
 		)
 	}
 	return lipgloss.JoinVertical(lipgloss.Left,

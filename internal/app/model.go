@@ -20,7 +20,6 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/ui/palette"
 	"github.com/allanmedeiros71/vanitas/internal/ui/prompt"
 	"github.com/allanmedeiros71/vanitas/internal/ui/safe"
-	"github.com/allanmedeiros71/vanitas/internal/ui/tabletab"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
@@ -63,6 +62,7 @@ const (
 	overlayLeader
 	overlayPrompt
 	overlayConfirm
+	overlayModal
 )
 
 type statusKind int
@@ -98,7 +98,10 @@ type Model struct {
 	formOpen       bool // the connection form replaces the picker
 	explorer       explorer.Model
 	explorerGen    int // generation of the current explorer; messages of another are ignored
-	tabs           []tabletab.Model
+	tabs           []workTab
+	driver         string // the driver name of the open connection
+	modal          modal  // the open modal overlay, when overlay is overlayModal
+	modalFocus     panel  // the focus to restore when the modal closes
 	activeTab      int
 	nextTabID      int
 }
@@ -147,11 +150,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		connpicker.FormCancelledMsg, connSavedMsg:
 		return m.onPickerMsg(msg)
 	case tea.PasteMsg:
-		if m.formOpen {
-			var cmd tea.Cmd
-			m.form, cmd = m.form.Update(msg)
-			return m, cmd
-		}
+		return m.onPaste(msg)
 	case confirm.YesMsg, confirm.NoMsg:
 		return m.onConfirm(msg)
 	case testResultMsg:
@@ -223,6 +222,8 @@ func (m Model) footer() string {
 		scopes = []keymap.Scope{keymap.ScopeLeader}
 	case m.overlay == overlayPrompt:
 		scopes = []keymap.Scope{keymap.ScopePrompt}
+	case m.overlay == overlayModal:
+		scopes = []keymap.Scope{m.modal.Scope()}
 	case m.overlay == overlayConfirm:
 		return help.RenderFooter(confirmFooter(reg.Bindings(keymap.ScopeConfirm)), m.width, m.st)
 	case m.formOpen:

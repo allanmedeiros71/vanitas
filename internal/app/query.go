@@ -1,0 +1,297 @@
+package app
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/allanmedeiros71/vanitas/internal/db"
+	"github.com/allanmedeiros71/vanitas/internal/keymap"
+	"github.com/allanmedeiros71/vanitas/internal/ui/grid"
+	"github.com/allanmedeiros71/vanitas/internal/ui/help"
+	"github.com/allanmedeiros71/vanitas/internal/ui/querytab"
+)
+
+// Action ids of the query tab (editor.insert, leader and global scopes).
+const (
+	actNewQueryTab = "new_query_tab"
+	actRunBuffer   = "run_buffer"
+	actCancelQuery = "cancel_query"
+	actHistory     = "history"
+	actQuickSearch = "quick_search"
+	actMaximize    = "maximize"
+	actRun         = "run"
+	actRunAll      = "run_all"
+	actCancel      = "cancel"
+
+	queryPrefix = "query "
+)
+
+// editorAppActions are the editor.insert actions the app handles; the editor keeps the rest.
+var editorAppActions = []string{actRun, actRunAll, actCancel, actHistory, actQuickSearch, actMaximize}
+
+// modal is an overlay component that owns the keyboard while open.
+type modal interface {
+	Update(msg tea.Msg) (modal, tea.Cmd)
+	View(width, height int) string // the whole body area, the box centred in it
+	Scope() keymap.Scope           // its footer: the Footer-flagged bindings of this scope
+}
+
+// openModal shows md over the body; it owns the keyboard until closeModal.
+func (m Model) openModal(md modal) Model {
+	m.modal, m.modalFocus, m.overlay = md, m.focus, overlayModal
+	return m
+}
+
+// closeModal closes the modal and restores the focus it was opened from.
+func (m Model) closeModal() Model {
+	if m.overlay == overlayModal {
+		m.overlay, m.modal, m.focus = overlayNone, nil, m.modalFocus
+	}
+	return m
+}
+
+func (m Model) modalUpdate(msg tea.Msg) (Model, tea.Cmd) {
+	var cmd tea.Cmd
+	m.modal, cmd = m.modal.Update(msg)
+	return m, cmd
+}
+
+// onPaste gives a paste to the modal, the connection form or the focused editor; elsewhere it is
+// dropped.
+func (m Model) onPaste(msg tea.PasteMsg) (Model, tea.Cmd) {
+	switch {
+	case m.overlay == overlayModal:
+		return m.modalUpdate(msg)
+	case m.formOpen:
+		var cmd tea.Cmd
+		m.form, cmd = m.form.Update(msg)
+		return m, cmd
+	case m.focus == panelEditor && m.overlay == overlayNone && !m.pickerOpen:
+		if _, i, ok := m.activeQuery(); ok {
+			return m.updateEditor(i, msg)
+		}
+	}
+	return m, nil
+}
+
+// queryHandler is the key handler of a query action.
+func queryHandler(id string) handler {
+	return func(m Model) (Model, tea.Cmd) { return m.queryAction(id) }
+}
+
+// activeQuery returns the active tab when it is a query tab.
+func (m Model) activeQuery() (querytab.Model, int, bool) {
+	if len(m.tabs) == 0 || !m.tabs[m.activeTab].query {
+		return querytab.Model{}, 0, false
+	}
+	return m.tabs[m.activeTab].q, m.activeTab, true
+}
+
+func (m Model) activeQueryOK() bool {
+	_, _, ok := m.activeQuery()
+	return ok
+}
+
+// withActiveQuery replaces the active query tab.
+func (m Model) withActiveQuery(q querytab.Model) Model {
+	if _, i, ok := m.activeQuery(); ok {
+		tabs := slices.Clone(m.tabs)
+		tabs[i].q = q
+		m.tabs = tabs
+	}
+	return m
+}
+
+// nextQueryTitle is "query N" with N the lowest positive number no open query tab uses.
+func (m Model) nextQueryTitle() string {
+	used := map[int]bool{}
+	for _, t := range m.tabs {
+		if t.query {
+			if n, err := strconv.Atoi(strings.TrimPrefix(t.q.Title(), queryPrefix)); err == nil {
+				used[n] = true
+			}
+		}
+	}
+	n := 1
+	for used[n] {
+		n++
+	}
+	return queryPrefix + strconv.Itoa(n)
+}
+
+// newQueryTab opens an empty query tab with the editor focused.
+func (m Model) newQueryTab() Model {
+	if m.session.conn == nil {
+		m.status, m.statusKind = "not connected", statusInfo
+		return m
+	}
+	cfg := querytab.Config{
+		Title:    m.nextQueryTitle(),
+		Conn:     m.session.conn,
+		Grid:     grid.Options{MaxColumnWidth: m.opts.Settings.MaxColumnWidth, Zebra: m.opts.Settings.Zebra},
+		Styles:   m.st,
+		Registry: m.registry(),
+	}
+	if d, ok := db.Lookup(m.driver); ok {
+		cfg.Dialect = d.Dialect()
+	}
+	m.nextTabID++
+	cfg.ID = m.nextTabID
+	m.tabs = append(slices.Clone(m.tabs), workTab{query: true, q: querytab.New(cfg)})
+	m.activeTab = len(m.tabs) - 1
+	m.focus = panelEditor
+	m.status, m.statusKind = "", statusInfo
+	return m
+}
+
+// queryAction runs an action of the query tab from a global or leader key. Running, history and
+// search come with later tasks.
+func (m Model) queryAction(id string) (Model, tea.Cmd) {
+	switch id {
+	case actNewQueryTab:
+		return m.newQueryTab(), nil
+	case actMaximize:
+		return m.maximizePanel(), nil
+	case actRunBuffer, actCancelQuery:
+		if !m.activeQueryOK() {
+			m.status, m.statusKind = "no query tab", statusInfo
+		}
+	}
+	return m, nil
+}
+
+// editorAction runs an editor.insert action the app owns.
+func (m Model) editorAction(id string) (Model, tea.Cmd) {
+	if id == actMaximize {
+		if q, _, ok := m.activeQuery(); ok {
+			return m.withActiveQuery(q.ToggleMaximize(querytab.PaneEditor)), nil
+		}
+	}
+	return m, nil
+}
+
+// maximizePanel toggles the maximize of the focused pane; with the explorer focused it maximizes
+// the editor and focuses it.
+func (m Model) maximizePanel() Model {
+	q, _, ok := m.activeQuery()
+	if !ok {
+		m.status, m.statusKind = "no query tab", statusInfo
+		return m
+	}
+	switch m.focus {
+	case panelExplorer:
+		if q.Maximized() != querytab.PaneEditor {
+			q = q.ToggleMaximize(querytab.PaneEditor)
+		}
+		m.focus = panelEditor
+	case panelEditor:
+		q = q.ToggleMaximize(querytab.PaneEditor)
+	default:
+		q = q.ToggleMaximize(querytab.PaneResults)
+	}
+	return m.withActiveQuery(q)
+}
+
+// focusPanel focuses p; a pane hidden by the maximize of the other one clears the maximize.
+func (m Model) focusPanel(p panel) Model {
+	if q, _, ok := m.activeQuery(); ok {
+		if mx := q.Maximized(); (p == panelEditor && mx == querytab.PaneResults) || (p == panelResults && mx == querytab.PaneEditor) {
+			m = m.withActiveQuery(q.ToggleMaximize(mx))
+		}
+	}
+	m.focus = p
+	return m
+}
+
+// editorKey routes a key with the editor of the active query tab focused: the app's editor
+// actions, then the editor's own keys (text included), then the global keys.
+func (m Model) editorKey(k tea.KeyPressMsg) (Model, tea.Cmd) {
+	if id, ok := m.registry().Match(keymap.ScopeEditorInsert, k.String()); ok && slices.Contains(editorAppActions, id) {
+		return m.editorAction(id)
+	}
+	q, i, _ := m.activeQuery()
+	if q.Editor().Captures(k) {
+		return m.updateEditor(i, k)
+	}
+	next, cmd := m.dispatch(k, []keymap.Scope{keymap.ScopeGlobal}, globalHandlers)
+	return next.(Model), cmd
+}
+
+// updateEditor gives msg (a key or a paste) to the editor of the query tab at index i.
+func (m Model) updateEditor(i int, msg tea.Msg) (Model, tea.Cmd) {
+	tabs := slices.Clone(m.tabs)
+	ed, cmd := tabs[i].q.Editor().Update(msg)
+	tabs[i].q = tabs[i].q.WithEditor(ed)
+	m.tabs = tabs
+	return m, cmd
+}
+
+// firstKey is the first key of an action as a footer entry; empty when the action is unknown.
+func firstKey(reg *keymap.Registry, scope keymap.Scope, id string) (key.Binding, bool) {
+	for _, a := range reg.Actions(scope) {
+		if a.ID == id && len(a.Keys) > 0 {
+			return key.NewBinding(key.WithHelp(keymap.DisplayKey(a.Keys[0]), a.Desc)), true
+		}
+	}
+	return key.Binding{}, false
+}
+
+// footerOf lists the first key of each (scope, action) pair that exists.
+func footerOf(reg *keymap.Registry, items ...[2]string) []key.Binding {
+	var out []key.Binding
+	for _, it := range items {
+		if b, ok := firstKey(reg, keymap.Scope(it[0]), it[1]); ok {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// editorFooter is the footer of a focused editor; no help entry, `?` types a question mark.
+func (m Model) editorFooter() []key.Binding {
+	in, g := string(keymap.ScopeEditorInsert), string(keymap.ScopeGlobal)
+	return footerOf(m.registry(),
+		[2]string{in, actRun}, [2]string{in, actRunAll}, [2]string{in, actCancel},
+		[2]string{in, actHistory}, [2]string{in, actQuickSearch}, [2]string{g, actFocusGrid})
+}
+
+// resultsFooter is the footer of the results of a query tab; the grid keys come with T-04-06/07.
+func (m Model) resultsFooter() []key.Binding {
+	g := string(keymap.ScopeGlobal)
+	return footerOf(m.registry(), [2]string{g, actFocusEditor}, [2]string{g, actHelp})
+}
+
+// queryHelp is the help sections of a query tab.
+func (m Model) queryHelp(reg *keymap.Registry) []help.Section {
+	return []help.Section{
+		{Title: "Editor", Bindings: toBindings(reg.Bindings(keymap.ScopeEditorInsert))},
+		{Title: "Query", Bindings: toBindings(reg.Bindings(keymap.ScopeQuery))},
+		{Title: "Results", Bindings: toBindings(reg.Bindings(keymap.ScopeGrid))},
+		{Title: "Tabs", Bindings: toBindings(reg.Bindings(keymap.ScopeTabs))},
+		{Title: "Global", Bindings: toBindings(reg.Bindings(keymap.ScopeGlobal))},
+	}
+}
+
+// EditorText returns the text of the active query tab's editor (read-only view for tests).
+func (m Model) EditorText() (string, bool) {
+	q, _, ok := m.activeQuery()
+	if !ok {
+		return "", false
+	}
+	return q.Editor().Text(), true
+}
+
+// EditorCursor returns the 1-based line and column of the active query tab's editor cursor
+// (read-only view for tests).
+func (m Model) EditorCursor() (line, col int, ok bool) {
+	q, _, ok := m.activeQuery()
+	if !ok {
+		return 0, 0, false
+	}
+	p := q.Editor().Cursor()
+	return p.Line + 1, p.Col + 1, true
+}
