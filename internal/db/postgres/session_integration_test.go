@@ -196,6 +196,65 @@ func TestSessionCancelWithoutContext(t *testing.T) {
 	}
 }
 
+// streamStmt sends rows larger than the server's send buffer, one every 0.2 s, so Run returns
+// while the statement still runs and the result streams.
+const streamStmt = "SELECT repeat('x', 20000) AS pad, pg_sleep(0.2) AS z FROM generate_series(1, 600)"
+
+// startStream runs streamStmt on s and reads its first row.
+func startStream(t *testing.T, s db.Session) db.Rows {
+	t.Helper()
+	res, err := s.Run(context.Background(), streamStmt)
+	if err != nil || res.Rows == nil {
+		t.Fatalf("run: %+v %v", res, err)
+	}
+	if b, err := res.Rows.Next(context.Background(), 1); err != nil || len(b) != 1 {
+		t.Fatalf("first row: %d %v", len(b), err)
+	}
+	return res.Rows
+}
+
+func TestSessionCancelWhileStreaming(t *testing.T) {
+	c := open(t, nil)
+	s := openSession(t, c, "")
+	rows := startStream(t, s)
+	start := time.Now()
+	s.Cancel()
+	var err error
+	for err == nil {
+		_, err = rows.Next(context.Background(), 1000)
+	}
+	if !strings.Contains(err.Error(), "57014") {
+		t.Errorf("error = %v, want query_canceled", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("result ended %v after the cancel", d)
+	}
+	_ = rows.Close()
+	waitGone(t, c, streamStmt)
+	s.Cancel() // the result ended: no-op
+	if got := sessionScalar(t, s, "SELECT 1"); got != "1" {
+		t.Errorf("after cancel SELECT 1 = %s", got)
+	}
+}
+
+func TestSessionCloseWhileStreaming(t *testing.T) {
+	c := open(t, nil)
+	s, err := c.(db.SessionOpener).OpenSession(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := startStream(t, s)
+	start := time.Now()
+	if err := s.Close(); err != nil {
+		t.Errorf("close: %v", err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("close took %v", d)
+	}
+	waitGone(t, c, streamStmt)
+	_ = rows.Close()
+}
+
 func TestSessionClose(t *testing.T) {
 	c := open(t, nil)
 	s, err := c.(db.SessionOpener).OpenSession(context.Background(), "")

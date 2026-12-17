@@ -8,6 +8,7 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/allanmedeiros71/vanitas/internal/db"
@@ -29,16 +30,24 @@ var (
 
 // OpenSession pins one pooled connection for the caller; MySQL ignores database.
 func (c *Conn) OpenSession(ctx context.Context, _ string) (db.Session, error) {
-	s := &session{c: c}
-	if err := s.pin(ctx); err != nil {
+	p, err := pin(ctx, c.pool)
+	if err != nil {
 		return nil, err
 	}
+	s := &session{c: c}
+	s.set(p)
 	return s, nil
 }
 
-// session is one pinned MySQL connection in autocommit.
+// session is one pinned MySQL connection in autocommit. A statement counts as running from
+// Run until its result is read to the end or closed, so Cancel and Close reach a result that
+// is still streaming from the server.
 type session struct {
 	c *Conn
+
+	// killMu is held while KILL QUERY is in flight and while a run starts, so a kill aimed at
+	// one statement never reaches the next one on the same connection id. Order: killMu, mu.
+	killMu sync.Mutex
 
 	mu      sync.Mutex
 	conn    *sql.Conn
@@ -52,24 +61,35 @@ type session struct {
 	broken  bool
 }
 
-// pin takes a connection from the pool and reads its id. The caller holds no lock or holds mu.
-func (s *session) pin(ctx context.Context) error {
-	conn, err := s.c.pool.Conn(ctx)
+// pinned is a connection taken from the pool with its id and driver connection.
+type pinned struct {
+	conn *sql.Conn
+	raw  io.Closer
+	id   int64
+}
+
+// pin takes a connection from the pool and reads its id.
+func pin(ctx context.Context, pool *sql.DB) (pinned, error) {
+	conn, err := pool.Conn(ctx)
 	if err != nil {
-		return wrapErr(err)
+		return pinned{}, wrapErr(err)
 	}
 	var id int64
 	if err := conn.QueryRowContext(ctx, "SELECT CONNECTION_ID()").Scan(&id); err != nil {
 		discard(conn)
-		return wrapErr(err)
+		return pinned{}, wrapErr(err)
 	}
 	var raw io.Closer
 	_ = conn.Raw(func(dc any) error {
 		raw, _ = dc.(io.Closer)
 		return nil
 	})
-	s.conn, s.raw, s.id, s.broken = conn, raw, id, false
-	return nil
+	return pinned{conn: conn, raw: raw, id: id}, nil
+}
+
+// set makes p the session's connection. The caller holds mu or owns s alone.
+func (s *session) set(p pinned) {
+	s.conn, s.raw, s.id, s.broken = p.conn, p.raw, p.id, false
 }
 
 // discard drops conn instead of returning it to the pool, so session variables never reach it.
@@ -78,27 +98,47 @@ func discard(conn *sql.Conn) {
 	_ = conn.Close()
 }
 
-// begin marks a statement as running and returns the connection to run it on, pinning a new
-// one when the previous was closed after a cancel that did not take.
-func (s *session) begin(ctx context.Context) (*sql.Conn, error) {
+// begin marks a statement as running and returns the connection to run it on and the run's
+// number, pinning a new connection (outside mu) when the previous one was closed after a
+// cancel that did not take.
+func (s *session) begin(ctx context.Context) (*sql.Conn, uint64, error) {
+	s.killMu.Lock()
+	defer s.killMu.Unlock()
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil, 0, errSessionClosed
+	}
+	old, repin := s.conn, s.broken || s.conn == nil
+	if repin {
+		s.conn, s.raw = nil, nil
+	}
+	s.mu.Unlock()
+	var p pinned
+	if repin {
+		if old != nil {
+			discard(old)
+		}
+		var err error
+		if p, err = pin(ctx, s.c.pool); err != nil {
+			return nil, 0, err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return nil, errSessionClosed
+		if p.conn != nil {
+			discard(p.conn)
+		}
+		return nil, 0, errSessionClosed
 	}
-	if s.broken || s.conn == nil {
-		if s.conn != nil {
-			discard(s.conn)
-			s.conn, s.raw = nil, nil
-		}
-		if err := s.pin(ctx); err != nil {
-			return nil, err
-		}
+	if repin {
+		s.set(p)
 	}
 	s.running = true
 	s.gen++
 	s.done = make(chan struct{})
-	return s.conn, nil
+	return s.conn, s.gen, nil
 }
 
 func (s *session) end() {
@@ -127,15 +167,31 @@ func (s *session) watch(ctx context.Context) (stop func()) {
 	}
 }
 
-// Run runs one statement as typed. A result with columns streams; one without reports
-// ROW_COUNT().
+// Run runs one statement as typed. A result with columns streams, and the statement keeps
+// running (Cancel and ctx reach it) until the result is read to the end or closed; one
+// without columns reports ROW_COUNT().
 func (s *session) Run(ctx context.Context, stmt string) (db.Result, error) {
-	conn, err := s.begin(ctx)
+	conn, gen, err := s.begin(ctx)
 	if err != nil {
 		return db.Result{}, err
 	}
-	defer s.end()
-	defer s.watch(ctx)()
+	stop := s.watch(ctx)
+	var once sync.Once
+	finish := func() {
+		once.Do(func() {
+			stop()
+			s.end()
+		})
+	}
+	res, err := s.run(ctx, conn, stmt, gen, finish)
+	if res.Rows == nil {
+		finish()
+	}
+	return res, err
+}
+
+// run sends the statement on a context that never cancels; finish ends the run.
+func (s *session) run(ctx context.Context, conn *sql.Conn, stmt string, gen uint64, finish func()) (db.Result, error) {
 	bg := context.WithoutCancel(ctx)
 	rows, err := conn.QueryContext(bg, stmt)
 	if err != nil {
@@ -148,10 +204,14 @@ func (s *session) Run(ctx context.Context, stmt string) (db.Result, error) {
 	}
 	if len(cols) > 0 {
 		r, err := newRows(rows)
+		if err != nil {
+			return db.Result{}, err
+		}
+		sr := &sessionRows{Rows: r, s: s, gen: gen, finish: finish}
 		s.mu.Lock()
-		s.rows = r
+		s.rows = sr
 		s.mu.Unlock()
-		return db.Result{Rows: r}, err
+		return db.Result{Rows: sr}, nil
 	}
 	for rows.Next() {
 	}
@@ -166,15 +226,60 @@ func (s *session) Run(ctx context.Context, stmt string) (db.Result, error) {
 	return db.Result{RowsAffected: max(n, 0)}, nil
 }
 
-// Cancel kills the running statement; if it has not returned a second later the connection is
-// closed and the next Run pins a new one.
+// sessionRows is a streaming result that ends its run when it is read to the end or closed.
+type sessionRows struct {
+	db.Rows
+	s      *session
+	gen    uint64
+	finish func()
+	ended  atomic.Bool // the driver reached the end of the result or failed
+}
+
+// Next returns the next batch; the end of the result or a driver error ends the run, a
+// cancelled ctx does not (the result is still open).
+func (r *sessionRows) Next(ctx context.Context, n int) ([][]db.Value, error) {
+	out, err := r.Rows.Next(ctx, n)
+	if err != nil && ctx.Err() == nil {
+		r.ended.Store(true)
+		r.finish()
+	}
+	return out, err
+}
+
+// Close releases the result. A result not read to the end is killed first, so closing it
+// does not read the rest of it from the server; its close error is then the kill's and is
+// dropped.
+func (r *sessionRows) Close() error {
+	if r.ended.Load() {
+		err := r.Rows.Close()
+		r.finish()
+		return err
+	}
+	r.s.cancel(r.gen)
+	_ = r.Rows.Close()
+	r.finish()
+	return nil
+}
+
+// Cancel kills the running statement, or the result it is still streaming; if it has not
+// ended a second later the connection is closed and the next Run pins a new one.
 func (s *session) Cancel() {
 	s.mu.Lock()
-	if !s.running || s.closed {
+	gen := s.gen
+	s.mu.Unlock()
+	s.cancel(gen)
+}
+
+// cancel kills run gen when it is still running.
+func (s *session) cancel(gen uint64) {
+	s.killMu.Lock()
+	defer s.killMu.Unlock()
+	s.mu.Lock()
+	if !s.running || s.closed || s.gen != gen {
 		s.mu.Unlock()
 		return
 	}
-	gen, id := s.gen, s.id
+	id := s.id
 	s.mu.Unlock()
 	s.kill(id)
 	time.AfterFunc(killGrace, func() { s.breakRun(gen) })

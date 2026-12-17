@@ -184,6 +184,64 @@ func TestSessionAndTableReadTogether(t *testing.T) {
 	}
 }
 
+// closeWithin fails when s.Close does not return within d.
+func closeWithin(t *testing.T, s db.Session, d time.Duration) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- s.Close() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("close: %v", err)
+		}
+	case <-time.After(d):
+		t.Fatalf("Close did not return within %v", d)
+	}
+}
+
+func TestSessionCloseWithOpenResult(t *testing.T) {
+	t.Parallel()
+	s, err := openSeed(t, false).OpenSession(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Run(context.Background(), "SELECT id FROM teams ORDER BY id")
+	if err != nil || res.Rows == nil {
+		t.Fatalf("run: %+v %v", res, err)
+	}
+	if _, err := res.Rows.Next(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	closeWithin(t, s, time.Second)
+	if b, err := res.Rows.Next(context.Background(), 10); err == nil {
+		t.Errorf("result still reads after Close: %d rows", len(b))
+	}
+	_ = res.Rows.Close()
+}
+
+func TestSessionCloseWhileRunning(t *testing.T) {
+	t.Parallel()
+	s, err := openSeed(t, false).OpenSession(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	errc := make(chan error, 1)
+	go func() {
+		_, err := s.Run(context.Background(), "CREATE TABLE endless AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT x FROM c")
+		errc <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	closeWithin(t, s, time.Second)
+	select {
+	case err := <-errc:
+		if err == nil {
+			t.Error("endless statement finished")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Run did not return after Close")
+	}
+}
+
 func TestSessionClose(t *testing.T) {
 	t.Parallel()
 	c := openSeed(t, false)

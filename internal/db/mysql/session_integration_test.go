@@ -174,6 +174,87 @@ func TestSessionCancel(t *testing.T) {
 	})
 }
 
+// streamStmt sends rows larger than the server's network buffer, one every 0.2 s, so Run
+// returns while the statement still runs and the result streams.
+const streamStmt = "SELECT REPEAT('x', 20000) AS pad, SLEEP(0.2) AS z FROM order_items"
+
+func TestSessionCancelWhileStreaming(t *testing.T) {
+	cases := []struct {
+		name string
+		stop func(s db.Session, r db.Rows, cancel context.CancelFunc)
+	}{
+		{"cancel", func(s db.Session, r db.Rows, _ context.CancelFunc) {
+			s.Cancel()
+			_, _ = r.Next(context.Background(), 1000)
+			_ = r.Close()
+		}},
+		{"context", func(_ db.Session, r db.Rows, cancel context.CancelFunc) {
+			cancel()
+			time.Sleep(100 * time.Millisecond) // the watcher kills the statement
+			_, _ = r.Next(context.Background(), 1000)
+			_ = r.Close()
+		}},
+		{"close result", func(_ db.Session, r db.Rows, _ context.CancelFunc) {
+			_ = r.Close()
+		}},
+	}
+	eachServer(t, func(t *testing.T, srv server) {
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				c := open(t, srv, nil)
+				s := openSession(t, c)
+				if _, err := s.Run(context.Background(), "SET @x = 9"); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				res, err := s.Run(ctx, streamStmt)
+				if err != nil || res.Rows == nil {
+					t.Fatalf("run: %+v %v", res, err)
+				}
+				if b, err := res.Rows.Next(context.Background(), 1); err != nil || len(b) != 1 {
+					t.Fatalf("first row: %v %v", len(b), err)
+				}
+				start := time.Now()
+				tc.stop(s, res.Rows, cancel)
+				if d := time.Since(start); d > time.Second+200*time.Millisecond {
+					t.Errorf("result ended %v after the stop", d)
+				}
+				waitGone(t, c, streamStmt)
+				if got := sessionScalar(t, s, "SELECT @x"); got != "9" {
+					t.Errorf("session variable after the stop = %q, want 9 (connection kept)", got)
+				}
+			})
+		}
+	})
+}
+
+func TestSessionCloseWhileStreaming(t *testing.T) {
+	eachServer(t, func(t *testing.T, srv server) {
+		c := open(t, srv, nil)
+		s, err := c.(db.SessionOpener).OpenSession(context.Background(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := s.Run(context.Background(), streamStmt)
+		if err != nil || res.Rows == nil {
+			t.Fatalf("run: %+v %v", res, err)
+		}
+		if _, err := res.Rows.Next(context.Background(), 1); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if err := s.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+		if d := time.Since(start); d > 3*time.Second {
+			t.Errorf("close took %v", d)
+		}
+		waitGone(t, c, streamStmt)
+		_ = res.Rows.Close()
+	})
+}
+
 func TestSessionCancelOnlyContext(t *testing.T) {
 	eachServer(t, func(t *testing.T, srv server) {
 		c := open(t, srv, nil)

@@ -40,12 +40,21 @@ type session struct {
 
 	mu     sync.Mutex
 	closed bool
+	stop   context.CancelFunc // cancels the running statement and its open result
+	rows   db.Rows            // the open result, closed with the session
 }
 
-func (s *session) isClosed() bool {
+// begin derives the context of a run, kept so Close can stop the statement and its result;
+// it fails when the session is closed.
+func (s *session) begin(ctx context.Context) (context.Context, context.CancelFunc, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.closed
+	if s.closed {
+		return nil, nil, errSessionClosed
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	s.stop = cancel
+	return rctx, cancel, nil
 }
 
 // totalChanges is the number of rows changed since the connection opened.
@@ -60,9 +69,23 @@ func (s *session) totalChanges(ctx context.Context) (int64, error) {
 // Run runs one statement as typed. A result with columns streams; one without is stepped to
 // the end and reports the rows it changed.
 func (s *session) Run(ctx context.Context, stmt string) (db.Result, error) {
-	if s.isClosed() {
-		return db.Result{}, errSessionClosed
+	rctx, cancel, err := s.begin(ctx)
+	if err != nil {
+		return db.Result{}, err
 	}
+	res, err := s.run(rctx, stmt)
+	if res.Rows == nil {
+		cancel()
+		return res, err
+	}
+	sr := &sessionRows{Rows: res.Rows, cancel: cancel}
+	s.mu.Lock()
+	s.rows = sr
+	s.mu.Unlock()
+	return db.Result{Rows: sr}, nil
+}
+
+func (s *session) run(ctx context.Context, stmt string) (db.Result, error) {
 	before, err := s.totalChanges(ctx)
 	if err != nil {
 		return db.Result{}, err
@@ -94,10 +117,24 @@ func (s *session) Run(ctx context.Context, stmt string) (db.Result, error) {
 	return db.Result{RowsAffected: after - before}, nil
 }
 
+// sessionRows is a streaming result whose run context is released when it is closed.
+type sessionRows struct {
+	db.Rows
+	cancel context.CancelFunc
+}
+
+// Close releases the result and its run context.
+func (r *sessionRows) Close() error {
+	err := r.Rows.Close()
+	r.cancel()
+	return err
+}
+
 // Cancel does nothing: the engine interrupts a statement when its context is cancelled.
 func (s *session) Cancel() {}
 
-// Close closes the connection and the handle; later calls return nil.
+// Close stops what runs and closes the open result (the connection waits for both), then
+// closes the connection and the handle; later calls return nil.
 func (s *session) Close() error {
 	s.mu.Lock()
 	if s.closed {
@@ -105,7 +142,14 @@ func (s *session) Close() error {
 		return nil
 	}
 	s.closed = true
+	stop, rows := s.stop, s.rows
 	s.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	if rows != nil {
+		_ = rows.Close()
+	}
 	err := s.conn.Close()
 	if herr := s.db.Close(); herr != nil && err == nil {
 		err = herr
