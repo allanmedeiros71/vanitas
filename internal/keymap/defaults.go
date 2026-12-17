@@ -10,6 +10,9 @@ const (
 	ScopeGrid         Scope = "grid"
 	ScopeTable        Scope = "table"
 	ScopeTabs         Scope = "tabs"
+	ScopeQuery        Scope = "query"
+	ScopeHistory      Scope = "history"
+	ScopeQuickSearch  Scope = "quicksearch"
 	ScopeConnPicker   Scope = "connpicker"
 	ScopeConnForm     Scope = "connform"
 	ScopeHelp         Scope = "help"
@@ -21,7 +24,7 @@ const (
 // knownScopes lists every scope in declaration order.
 var knownScopes = []Scope{
 	ScopeGlobal, ScopeExplorer, ScopeEditorNormal, ScopeEditorInsert,
-	ScopeGrid, ScopeTable, ScopeTabs, ScopeConnPicker, ScopeConnForm, ScopeHelp, ScopeLeader, ScopePrompt, ScopeConfirm,
+	ScopeGrid, ScopeTable, ScopeTabs, ScopeQuery, ScopeHistory, ScopeQuickSearch, ScopeConnPicker, ScopeConnForm, ScopeHelp, ScopeLeader, ScopePrompt, ScopeConfirm,
 }
 
 // defaultActions is the phase 1 keymap; its order is the listing order everywhere.
@@ -35,6 +38,9 @@ func defaultActions() []Action {
 		{Scope: ScopeGlobal, ID: "help", Keys: []string{"?"}, Desc: "help", Footer: true},
 		{Scope: ScopeGlobal, ID: "leader", Keys: []string{"space"}, Desc: "menu", Footer: true},
 		{Scope: ScopeGlobal, ID: "quit", Keys: []string{"ctrl+q"}, Desc: "quit", Footer: true},
+		{Scope: ScopeGlobal, ID: "new_query_tab", Keys: []string{"ctrl+t"}, Desc: "new query tab"},
+		{Scope: ScopeGlobal, ID: "history", Keys: []string{"ctrl+h"}, Desc: "history"},
+		{Scope: ScopeGlobal, ID: "quick_search", Keys: []string{"ctrl+p"}, Desc: "quick search"},
 		{Scope: ScopeExplorer, ID: "up", Keys: []string{"up", "k"}, Desc: "up"},
 		{Scope: ScopeExplorer, ID: "down", Keys: []string{"down", "j"}, Desc: "down"},
 		{Scope: ScopeExplorer, ID: "expand", Keys: []string{"right", "l"}, Desc: "expand"},
@@ -44,6 +50,30 @@ func defaultActions() []Action {
 		{Scope: ScopeExplorer, ID: "reload", Keys: []string{"R"}, Desc: "reload"},
 		{Scope: ScopeExplorer, ID: "first", Keys: []string{"g g"}, Desc: "first line"},
 		{Scope: ScopeExplorer, ID: "last", Keys: []string{"G"}, Desc: "last line"},
+		{Scope: ScopeExplorer, ID: "select", Keys: []string{"s"}, Desc: "select"},
+		{Scope: ScopeExplorer, ID: "insert", Keys: []string{"i"}, Desc: "insert"},
+		{Scope: ScopeEditorInsert, ID: "run", Keys: []string{"ctrl+enter", "ctrl+r"}, Desc: "run"},
+		{Scope: ScopeEditorInsert, ID: "run_all", Keys: []string{"alt+enter", "ctrl+shift+enter"}, Desc: "run all"},
+		{Scope: ScopeEditorInsert, ID: "cancel", Keys: []string{"ctrl+c"}, Desc: "cancel"},
+		{Scope: ScopeEditorInsert, ID: "history", Keys: []string{"ctrl+h"}, Desc: "history"},
+		{Scope: ScopeEditorInsert, ID: "quick_search", Keys: []string{"ctrl+p"}, Desc: "search"},
+		{Scope: ScopeEditorInsert, ID: "maximize", Keys: []string{"ctrl+w"}, Desc: "maximize"},
+		{Scope: ScopeEditorInsert, ID: "undo", Keys: []string{"ctrl+z"}, Desc: "undo"},
+		{Scope: ScopeEditorInsert, ID: "redo", Keys: []string{"ctrl+y"}, Desc: "redo"},
+		{Scope: ScopeEditorInsert, ID: "indent", Keys: []string{"tab"}, Desc: "indent"},
+		{Scope: ScopeEditorInsert, ID: "clear_selection", Keys: []string{"esc"}, Desc: "clear selection"},
+		{Scope: ScopeEditorInsert, ID: "left", Keys: []string{"left"}, Desc: "left"},
+		{Scope: ScopeEditorInsert, ID: "right", Keys: []string{"right"}, Desc: "right"},
+		{Scope: ScopeEditorInsert, ID: "up", Keys: []string{"up"}, Desc: "up"},
+		{Scope: ScopeEditorInsert, ID: "down", Keys: []string{"down"}, Desc: "down"},
+		{Scope: ScopeEditorInsert, ID: "line_start", Keys: []string{"home"}, Desc: "line start"},
+		{Scope: ScopeEditorInsert, ID: "line_end", Keys: []string{"end"}, Desc: "line end"},
+		{Scope: ScopeEditorInsert, ID: "page_up", Keys: []string{"pgup"}, Desc: "page up"},
+		{Scope: ScopeEditorInsert, ID: "page_down", Keys: []string{"pgdown"}, Desc: "page down"},
+		{Scope: ScopeEditorInsert, ID: "select_left", Keys: []string{"shift+left"}, Desc: "select left"},
+		{Scope: ScopeEditorInsert, ID: "select_right", Keys: []string{"shift+right"}, Desc: "select right"},
+		{Scope: ScopeEditorInsert, ID: "select_up", Keys: []string{"shift+up"}, Desc: "select up"},
+		{Scope: ScopeEditorInsert, ID: "select_down", Keys: []string{"shift+down"}, Desc: "select down"},
 		{Scope: ScopeGrid, ID: "left", Keys: []string{"left", "h"}, Desc: "left"},
 		{Scope: ScopeGrid, ID: "down", Keys: []string{"down", "j"}, Desc: "down"},
 		{Scope: ScopeGrid, ID: "up", Keys: []string{"up", "k"}, Desc: "up"},
@@ -78,6 +108,27 @@ func defaultActions() []Action {
 		{Scope: ScopeTabs, ID: "first_tab", Keys: []string{"{"}, Desc: "first tab"},
 		{Scope: ScopeTabs, ID: "last_tab", Keys: []string{"}"}, Desc: "last tab"},
 		{Scope: ScopeTabs, ID: "close_tab", Keys: []string{"X"}, Desc: "close tab"},
+		{Scope: ScopeQuery, ID: "result_1", Keys: []string{"1"}, Desc: "result 1"},
+		{Scope: ScopeQuery, ID: "result_2", Keys: []string{"2"}, Desc: "result 2"},
+		{Scope: ScopeQuery, ID: "result_3", Keys: []string{"3"}, Desc: "result 3"},
+		{Scope: ScopeQuery, ID: "result_4", Keys: []string{"4"}, Desc: "result 4"},
+		{Scope: ScopeQuery, ID: "result_5", Keys: []string{"5"}, Desc: "result 5"},
+		{Scope: ScopeQuery, ID: "result_6", Keys: []string{"6"}, Desc: "result 6"},
+		{Scope: ScopeQuery, ID: "result_7", Keys: []string{"7"}, Desc: "result 7"},
+		{Scope: ScopeQuery, ID: "result_8", Keys: []string{"8"}, Desc: "result 8"},
+		{Scope: ScopeQuery, ID: "result_9", Keys: []string{"9"}, Desc: "result 9"},
+		{Scope: ScopeHistory, ID: "up", Keys: []string{"up", "k"}, Desc: "up"},
+		{Scope: ScopeHistory, ID: "down", Keys: []string{"down", "j"}, Desc: "down"},
+		{Scope: ScopeHistory, ID: "filter", Keys: []string{"/"}, Desc: "filter", Footer: true},
+		{Scope: ScopeHistory, ID: "insert", Keys: []string{"enter"}, Desc: "insert", Footer: true},
+		{Scope: ScopeHistory, ID: "copy", Keys: []string{"y"}, Desc: "copy", Footer: true},
+		{Scope: ScopeHistory, ID: "delete", Keys: []string{"d"}, Desc: "delete", Footer: true},
+		{Scope: ScopeHistory, ID: "delete_all", Keys: []string{"D"}, Desc: "delete all", Footer: true},
+		{Scope: ScopeHistory, ID: "close", Keys: []string{"esc"}, Desc: "close", Footer: true},
+		{Scope: ScopeQuickSearch, ID: "up", Keys: []string{"up", "ctrl+p"}, Desc: "up"},
+		{Scope: ScopeQuickSearch, ID: "down", Keys: []string{"down", "ctrl+n"}, Desc: "down"},
+		{Scope: ScopeQuickSearch, ID: "open", Keys: []string{"enter"}, Desc: "open", Footer: true},
+		{Scope: ScopeQuickSearch, ID: "close", Keys: []string{"esc"}, Desc: "close", Footer: true},
 		{Scope: ScopeConnPicker, ID: "connect", Keys: []string{"enter"}, Desc: "connect", Footer: true},
 		{Scope: ScopeConnPicker, ID: "add", Keys: []string{"a"}, Desc: "add", Footer: true},
 		{Scope: ScopeConnPicker, ID: "edit", Keys: []string{"e"}, Desc: "edit", Footer: true},
@@ -100,6 +151,12 @@ func defaultActions() []Action {
 		{Scope: ScopeHelp, ID: "scroll_down", Keys: []string{"down"}, Desc: "scroll down", Footer: true},
 		{Scope: ScopeLeader, ID: "switch_connection", Keys: []string{"c"}, Desc: "switch connection", Footer: true},
 		{Scope: ScopeLeader, ID: "disconnect", Keys: []string{"x"}, Desc: "disconnect", Footer: true},
+		{Scope: ScopeLeader, ID: "new_query_tab", Keys: []string{"n"}, Desc: "new query tab", Footer: true},
+		{Scope: ScopeLeader, ID: "run_buffer", Keys: []string{"a"}, Desc: "run buffer", Footer: true},
+		{Scope: ScopeLeader, ID: "cancel_query", Keys: []string{"z"}, Desc: "cancel query", Footer: true},
+		{Scope: ScopeLeader, ID: "history", Keys: []string{"h"}, Desc: "history", Footer: true},
+		{Scope: ScopeLeader, ID: "quick_search", Keys: []string{"p"}, Desc: "quick search", Footer: true},
+		{Scope: ScopeLeader, ID: "maximize", Keys: []string{"m"}, Desc: "maximize panel", Footer: true},
 		{Scope: ScopeLeader, ID: "toggle_explorer", Keys: []string{"e"}, Desc: "toggle explorer", Footer: true},
 		{Scope: ScopeLeader, ID: "switch_theme", Keys: []string{"t"}, Desc: "switch theme", Footer: true},
 		{Scope: ScopeLeader, ID: "quit", Keys: []string{"q"}, Desc: "quit", Footer: true},

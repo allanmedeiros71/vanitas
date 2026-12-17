@@ -87,8 +87,8 @@ func TestApply(t *testing.T) {
 		},
 		{
 			name: "same key in different scopes",
-			o:    Overrides{ScopeLeader: {"quit": {"z"}}, ScopeHelp: {"close": {"z"}}},
-			want: map[Scope]map[string][]string{ScopeLeader: {"quit": {"z"}}, ScopeHelp: {"close": {"z"}}},
+			o:    Overrides{ScopeLeader: {"quit": {"k"}}, ScopeHelp: {"close": {"k"}}},
+			want: map[Scope]map[string][]string{ScopeLeader: {"quit": {"k"}}, ScopeHelp: {"close": {"k"}}},
 		},
 		{
 			name:     "unknown scopes are sorted",

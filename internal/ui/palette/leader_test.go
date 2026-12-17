@@ -34,7 +34,11 @@ func newLeader(t *testing.T) Leader {
 func TestLeaderLines(t *testing.T) {
 	t.Parallel()
 	got := newLeader(t).Lines()
-	want := []string{"Menu", "c  switch connection", "x  disconnect", "e  toggle explorer", "t  switch theme", "q  quit", "esc  close"}
+	want := []string{
+		"Menu", "c  switch connection", "x  disconnect", "n  new query tab", "a  run buffer",
+		"z  cancel query", "h  history", "p  quick search", "m  maximize panel",
+		"e  toggle explorer", "t  switch theme", "q  quit", "esc  close",
+	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %q", got)
 	}
@@ -57,7 +61,7 @@ func TestLeaderUpdate(t *testing.T) {
 		{"command", tea.KeyPressMsg{Code: 't', Text: "t"}, LeaderSelectedMsg{Action: "switch_theme"}},
 		{"quit", tea.KeyPressMsg{Code: 'q', Text: "q"}, LeaderSelectedMsg{Action: "quit"}},
 		{"close", tea.KeyPressMsg{Code: tea.KeyEscape}, LeaderClosedMsg{}},
-		{"other", tea.KeyPressMsg{Code: 'z', Text: "z"}, LeaderClosedMsg{}},
+		{"other", tea.KeyPressMsg{Code: 'k', Text: "k"}, LeaderClosedMsg{}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
