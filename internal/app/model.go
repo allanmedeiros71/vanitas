@@ -104,11 +104,14 @@ type Model struct {
 	modalFocus     panel  // the focus to restore when the modal closes
 	activeTab      int
 	nextTabID      int
+	state          *stateHolder // state.db, shared by the copies of the model
+	stateKey       string       // the open connection's key in state.db, "" without one
+	persistGen     int          // generation of the pending debounced save
 }
 
 // New builds the root model from loaded options.
 func New(opts Options) Model {
-	m := Model{opts: opts, st: theme.NewStyles(opts.Theme, opts.NoColor)}
+	m := Model{opts: opts, st: theme.NewStyles(opts.Theme, opts.NoColor), state: &stateHolder{path: opts.Paths.State}}
 	switch {
 	case len(opts.Warnings) > 0:
 		m.status = strings.Join(opts.Warnings, " · ")
@@ -125,8 +128,13 @@ func New(opts Options) Model {
 // Focused names the focused panel: Explorer, Editor or Results.
 func (m Model) Focused() string { return panelNames[m.focus] }
 
-// Update implements tea.Model.
+// Update implements tea.Model: the update, then the saving and restoring of the query tabs.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	return next.(Model).afterUpdate(m, msg, cmd)
+}
+
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
