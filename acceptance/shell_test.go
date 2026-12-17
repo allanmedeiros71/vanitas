@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,11 @@ type shellWorld struct {
 	exitCode  int
 	closeLogs func()
 	raw       []string // payloads of the tea.RawMsg the app asked to write to the terminal
+
+	// asyncAfter, when set, parks a command that takes longer in background (see run); zero
+	// runs every command to the end inside the key press.
+	asyncAfter time.Duration
+	background []chan tea.Msg
 }
 
 func (w *shellWorld) setEnv(name, value string) {
@@ -125,11 +131,60 @@ func (w *shellWorld) send(msg tea.Msg) error {
 	return w.run(cmd)
 }
 
+// run executes cmd and feeds its message back. With asyncAfter set, a command that takes longer
+// is parked in background and its message comes back through drain.
 func (w *shellWorld) run(cmd tea.Cmd) error {
 	if cmd == nil {
 		return nil
 	}
-	switch msg := cmd().(type) {
+	if w.asyncAfter <= 0 {
+		return w.handle(cmd())
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	select {
+	case msg := <-done:
+		return w.handle(msg)
+	case <-time.After(w.asyncAfter):
+		w.background = append(w.background, done)
+		return nil
+	}
+}
+
+// drain feeds the messages of the parked commands back as they finish, until until() is true. A
+// nil until runs for the whole timeout; otherwise the timeout is an error.
+func (w *shellWorld) drain(until func() bool, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if until != nil && until() {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			if until == nil {
+				return nil
+			}
+			return fmt.Errorf("the condition was not met within %v:\n%s", timeout, w.screen())
+		}
+		progressed := false
+		for i := 0; i < len(w.background); i++ {
+			select {
+			case msg := <-w.background[i]:
+				w.background = slices.Delete(w.background, i, i+1)
+				if err := w.handle(msg); err != nil {
+					return err
+				}
+				progressed, i = true, -1 // handling may park new commands
+			default:
+			}
+		}
+		if !progressed {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+}
+
+func (w *shellWorld) handle(msg tea.Msg) error {
+	switch msg := msg.(type) {
 	case nil:
 		return nil
 	case tea.QuitMsg:

@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -87,6 +88,9 @@ func (m Model) Tabs() (titles []string, active int) { return m.tabTitles(), m.ac
 
 // GridSnapshot returns the grid of the active table tab (read-only view for tests).
 func (m Model) GridSnapshot() (grid.Snapshot, bool) {
+	if q, _, ok := m.activeQuery(); ok {
+		return q.Snapshot()
+	}
 	if !m.hasTab() {
 		return grid.Snapshot{}, false
 	}
@@ -132,6 +136,8 @@ func (m Model) onTableMsg(msg tea.Msg) (Model, tea.Cmd) {
 		return m.onTabMsg(msg)
 	case tabletab.StatusMsg:
 		return m.onTabStatus(msg), nil
+	case querytab.StatusMsg:
+		return m.onQueryStatus(msg), nil
 	case grid.SortMsg, grid.CopyMsg:
 		return m.onGridMsg(msg)
 	case copiedMsg:
@@ -179,11 +185,12 @@ func (m Model) onOpen(msg explorer.OpenMsg) (Model, tea.Cmd) {
 	return m, tab.Init()
 }
 
-// onTabMsg routes a message to the table tab it names; an unknown tab (closed meanwhile) drops it.
+// onTabMsg routes a message to the tab it names (tabletab.Msg and querytab.Msg are the same
+// interface, and tab ids are unique across both kinds); an unknown tab (closed meanwhile) drops it.
 func (m Model) onTabMsg(msg tabletab.Msg) (Model, tea.Cmd) {
 	i := slices.IndexFunc(m.tabs, func(t workTab) bool { return !t.query && t.table.ID() == msg.TabID() })
 	if i < 0 {
-		return m, nil
+		return m.onQueryMsg(msg)
 	}
 	if _, ok := msg.(tabletab.PageMsg); ok {
 		m.status, m.statusKind = "", statusInfo // a message about the previous page is stale
@@ -242,7 +249,7 @@ func (m Model) copyCmd(msg grid.CopyMsg) tea.Cmd {
 // for tests).
 func (m Model) Status() (text string, isError bool) {
 	text = m.status
-	if m.hasTab() {
+	if m.hasTab() || m.activeQueryOK() {
 		text = m.tabStatus()
 	}
 	return safe.Text(strings.Join(strings.Fields(text), " ")), m.statusKind == statusError
@@ -251,6 +258,9 @@ func (m Model) Status() (text string, isError bool) {
 // tabKey sends a key of the main area to the active tab when it takes it, else to the tabs scope
 // and global.
 func (m Model) tabKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	if m.activeQueryOK() {
+		return m.resultsKey(msg)
+	}
 	if m.hasTab() && m.tabs[m.activeTab].table.Captures(msg) {
 		return m.updateTab(m.activeTab, msg)
 	}
@@ -288,6 +298,19 @@ func (m Model) closeTabs() Model {
 	}
 	m.tabs, m.activeTab = nil, 0
 	return m
+}
+
+// closeTabsWait closes every tab on exit: the query tabs share budget to cancel their runs and
+// close their sessions.
+func (m Model) closeTabsWait(budget time.Duration) {
+	deadline := time.Now().Add(budget)
+	for _, t := range m.tabs {
+		if t.query {
+			t.q.CloseWait(time.Until(deadline))
+		} else {
+			t.table.Close()
+		}
+	}
 }
 
 // onConnectedTabs closes the tabs of the old connection when a new one was opened.
@@ -356,7 +379,11 @@ func (m Model) tabStatus() string {
 	if m.status != "" {
 		parts = append(parts, m.status)
 	}
-	parts = append(parts, m.tabs[m.activeTab].table.StatusSegments()...)
+	if t := m.tabs[m.activeTab]; t.query {
+		parts = append(parts, t.q.StatusSegments()...)
+	} else {
+		parts = append(parts, t.table.StatusSegments()...)
+	}
 	return strings.Join(parts, " · ")
 }
 

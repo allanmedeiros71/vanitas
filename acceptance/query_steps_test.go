@@ -2,10 +2,14 @@ package acceptance
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/cucumber/godog"
+
+	"github.com/allanmedeiros71/vanitas/internal/ui/querytab"
 )
 
 // The steps of the query tab features share the TUI world, so they join its steps here.
@@ -21,6 +25,123 @@ func registerQuerySteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	sc.Step(`^the focused panel is `+text+`$`, w.focused)
 	sc.Step(`^the footer contains `+text+`$`, w.footerContains)
 	sc.Step(`^the editor holds a generated buffer of (\d+) lines$`, w.generatedBuffer)
+}
+
+// registerQueryRunSteps adds the steps that run statements; only the query tab features use them.
+func registerQueryRunSteps(sc *godog.ScenarioContext, w *tuiWorld) {
+	text := `"((?:[^"\\]|\\.)*)"`
+	sc.Step(`^the query finishes$`, w.queryFinishes)
+	sc.Step(`^the query finishes within 1 second$`, w.queryFinishesWithinSecond)
+	sc.Step(`^I select the text `+text+` in the editor$`, w.selectInEditor)
+	sc.Step(`^I replace the editor text with:$`, func(doc *godog.DocString) error { return w.replaceEditorText(doc.Content) })
+	sc.Step(`^the grid header does not show "([^"]*)"$`, w.headerLacks)
+	sc.Step(`^the tab's database session is closed$`, w.sessionClosed)
+	sc.Step(`^I wait (\d+(?:\.\d+)?) seconds?$`, w.waitSeconds)
+	sc.Step(`^I start vanitas with "([^"]*)"$`, w.startWith)
+	sc.Step(`^a new saved connection "([^"]*)" for the SQLite file "([^"]*)" marked read-only$`,
+		func(name, file string) error { return w.saveSQLite(name, file, true, false) })
+}
+
+// drainTimeout bounds the wait for a query.
+const drainTimeout = 15 * time.Second
+
+// queryFinishes waits until the tab is not running, then lets what is left in flight (a cancel's
+// status) come back.
+func (w *tuiWorld) queryFinishes() error {
+	if err := w.drain(func() bool { return !w.model.QueryRunning() }, drainTimeout); err != nil {
+		return err
+	}
+	return w.settle()
+}
+
+// settle feeds back the commands still in flight, up to two seconds.
+func (w *tuiWorld) settle() error {
+	return w.drain(func() bool { return len(w.background) == 0 }, 2*time.Second)
+}
+
+func (w *tuiWorld) queryFinishesWithinSecond() error {
+	if err := w.drain(func() bool { return !w.model.QueryRunning() }, drainTimeout); err != nil {
+		return err
+	}
+	if took := time.Since(w.pressStart); took > time.Second {
+		return fmt.Errorf("the query was still running %v after the key press, limit 1s", took)
+	}
+	return w.settle()
+}
+
+// selectInEditor puts the cursor at the first occurrence of t and selects it with shift+right.
+func (w *tuiWorld) selectInEditor(t string) error {
+	t = unescape(t)
+	got, ok := w.model.EditorText()
+	if !ok {
+		return fmt.Errorf("no query tab is active")
+	}
+	at := strings.Index(got, t)
+	if at < 0 {
+		return fmt.Errorf("the editor does not hold %q", t)
+	}
+	before := got[:at]
+	line := strings.Count(before, "\n") + 1
+	col := len([]rune(before[strings.LastIndex(before, "\n")+1:])) + 1
+	if err := w.moveEditorCursor(line, col); err != nil {
+		return err
+	}
+	for range []rune(t) {
+		if err := w.send(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModShift}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// replaceEditorText selects the whole buffer with keys and pastes doc over it.
+func (w *tuiWorld) replaceEditorText(doc string) error {
+	got, ok := w.model.EditorText()
+	if !ok {
+		return fmt.Errorf("no query tab is active")
+	}
+	if err := w.moveEditorCursor(1, 1); err != nil {
+		return err
+	}
+	lines := strings.Split(got, "\n")
+	for range len(lines) - 1 {
+		if err := w.send(tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModShift}); err != nil {
+			return err
+		}
+	}
+	for range []rune(lines[len(lines)-1]) {
+		if err := w.send(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModShift}); err != nil {
+			return err
+		}
+	}
+	return w.pasteInEditor(doc)
+}
+
+func (w *tuiWorld) headerLacks(col string) error {
+	snap, ok := w.model.GridSnapshot()
+	if !ok {
+		return fmt.Errorf("no grid to look at:\n%s", w.screen())
+	}
+	if slices.Contains(snap.Columns, col) {
+		return fmt.Errorf("the grid header shows %q (columns %v)", col, snap.Columns)
+	}
+	return nil
+}
+
+// sessionClosed waits for the query sessions to go back to the count the scenario started with.
+func (w *tuiWorld) sessionClosed() error {
+	deadline := time.Now().Add(2 * time.Second)
+	for querytab.OpenSessions() != w.baseSessions {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%d query sessions are open, want %d", querytab.OpenSessions(), w.baseSessions)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return nil
+}
+
+func (w *tuiWorld) waitSeconds(seconds float64) error {
+	return w.drain(nil, time.Duration(seconds*float64(time.Second)))
 }
 
 // pasteInEditor pastes doc into the focused editor.

@@ -204,7 +204,7 @@ func (m Model) statusBar() string {
 	}
 	// a driver error may span several lines; the status bar is one line
 	text := m.status
-	if m.hasTab() {
+	if m.hasTab() || m.activeQueryOK() {
 		text = m.tabStatus()
 	}
 	oneLine := safe.Text(strings.Join(strings.Fields(text), " "))
