@@ -57,7 +57,7 @@ func (Driver) Open(ctx context.Context, cfg db.Config) (db.Conn, error) {
 		return nil, fmt.Errorf("sqlite: %w", err)
 	}
 	ro.SetMaxOpenConns(1)
-	c := &Conn{db: sdb, ro: ro, readOnly: cfg.ReadOnly}
+	c := &Conn{db: sdb, ro: ro, readOnly: cfg.ReadOnly, path: path}
 	if err := c.init(ctx, path); err != nil {
 		_ = c.Close()
 		return nil, err
@@ -121,6 +121,7 @@ type Conn struct {
 	db       *sql.DB
 	ro       *sql.DB // mode=ro handle for read-only transactions, restricted by readOnlyPolicy
 	readOnly bool
+	path     string // the file, for the handle of each query session
 	info     db.ServerInfo
 }
 
