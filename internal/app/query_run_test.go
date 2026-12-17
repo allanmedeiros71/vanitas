@@ -129,7 +129,8 @@ func TestDisconnectClosesTheSessionOfAQueryTab(t *testing.T) {
 func TestSwitchingConnectionClosesTheSessionOfAQueryTab(t *testing.T) {
 	t.Parallel()
 	m, _, s := sleepingQuery(t, "qr-switch")
-	target := tabTarget("qr-switch-2", "")
+	// another host: the same host and database would be the same connection, whose tab is restored
+	target := tabTarget("qr-switch-2", "other")
 	next, err := tabDriver{}.Open(context.Background(), db.Config{Name: "qr-switch-2", Database: "app"})
 	if err != nil {
 		t.Fatal(err)

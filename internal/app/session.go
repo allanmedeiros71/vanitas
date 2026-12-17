@@ -208,6 +208,8 @@ func (m Model) onDisconnected(msg disconnectedMsg) Model {
 
 // Close closes the open connection, if any. The program calls it once it has stopped.
 func (m Model) Close() error {
+	defer m.state.close()
+	m.flush()
 	m.explorer.Close()
 	m.closeTabsWait(queryCloseBudget)
 	if m.session.conn == nil {

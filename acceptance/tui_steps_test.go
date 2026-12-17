@@ -83,12 +83,20 @@ func (w *tuiWorld) bigDatabase(file string, count int, first, _ string) error {
 func (w *tuiWorld) typeMeasured(s string) error {
 	w.keystroke = nil
 	for _, r := range s {
+		// the time is the update and the render; the command it returns (the debounced save of
+		// the buffer waits a second) is run after the measure, as the program runs it in background
 		start := time.Now()
-		if err := w.send(tea.KeyPressMsg{Code: r, Text: string(r)}); err != nil {
-			return err
+		next, cmd := w.model.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		m, ok := next.(app.Model)
+		if !ok {
+			return fmt.Errorf("model type %T", next)
 		}
+		w.model = m
 		_ = w.screen()
 		w.keystroke = append(w.keystroke, time.Since(start))
+		if err := w.run(cmd); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -544,6 +552,7 @@ func (w *tuiWorld) startPath(file string) error {
 	}
 	w.opts, w.closeLogs = opts, closeLogs
 	w.model = app.New(opts)
+	w.closed = false
 	w.started = true
 	if err := w.send(tea.WindowSizeMsg{Width: w.width, Height: w.height}); err != nil {
 		return err

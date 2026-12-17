@@ -2,7 +2,10 @@ package acceptance
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +28,72 @@ func registerQuerySteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	sc.Step(`^the focused panel is `+text+`$`, w.focused)
 	sc.Step(`^the footer contains `+text+`$`, w.footerContains)
 	sc.Step(`^the editor holds a generated buffer of (\d+) lines$`, w.generatedBuffer)
+	sc.Step(`^the tab bar shows `+text+` then `+text+`$`, w.tabsInOrder)
+	sc.Step(`^the tab bar does not show `+text+`$`, w.tabBarLacks)
+	sc.Step(`^the editor cursor is at line (\d+), column (\d+)$`, w.editorCursorIs)
+	sc.Step(`^the file `+text+` in the configuration directory has mode (0\d+)$`, w.configFileMode)
+	sc.Step(`^the file `+text+` in the configuration directory contains `+text+`$`, w.configFileContains)
+}
+
+// tabsInOrder checks that the tabs a and b are open, a before b.
+func (w *tuiWorld) tabsInOrder(a, b string) error {
+	titles, _ := w.model.Tabs()
+	ia, ib := slices.Index(titles, unescape(a)), slices.Index(titles, unescape(b))
+	if ia < 0 || ib < 0 || ia >= ib {
+		return fmt.Errorf("the tabs are %v, want %q then %q", titles, unescape(a), unescape(b))
+	}
+	return nil
+}
+
+func (w *tuiWorld) tabBarLacks(t string) error {
+	if titles, _ := w.model.Tabs(); slices.Contains(titles, unescape(t)) {
+		return fmt.Errorf("the tabs are %v, one is %q", titles, unescape(t))
+	}
+	lines := strings.Split(w.screen(), "\n")
+	if len(lines) > 1 && strings.Contains(lines[1], unescape(t)) {
+		return fmt.Errorf("the tab bar shows %q:\n%s", unescape(t), w.screen())
+	}
+	return nil
+}
+
+func (w *tuiWorld) editorCursorIs(line, col int) error {
+	l, c, ok := w.model.EditorCursor()
+	if !ok || l != line || c != col {
+		return fmt.Errorf("the editor cursor is at line %d, column %d (query tab: %v), want %d, %d", l, c, ok, line, col)
+	}
+	return nil
+}
+
+func (w *tuiWorld) configFileMode(name, mode string) error {
+	info, err := os.Stat(filepath.Join(w.dir, unescape(name)))
+	if err != nil {
+		return err
+	}
+	want, err := strconv.ParseUint(mode, 8, 32)
+	if err != nil {
+		return err
+	}
+	if got := info.Mode().Perm(); uint64(got) != want {
+		return fmt.Errorf("%s has mode %04o, want %04o", name, got, want)
+	}
+	return nil
+}
+
+// configFileContains writes the file before vanitas started (Given) and compares the whole
+// content after it (Then).
+func (w *tuiWorld) configFileContains(name, content string) error {
+	path := filepath.Join(w.dir, unescape(name))
+	if !w.started {
+		return os.WriteFile(path, []byte(unescape(content)), 0o600)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if string(got) != unescape(content) {
+		return fmt.Errorf("%s holds %q, want %q", name, got, unescape(content))
+	}
+	return nil
 }
 
 // registerQueryRunSteps adds the steps that run statements; only the query tab features use them.

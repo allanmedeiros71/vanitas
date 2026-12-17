@@ -43,6 +43,7 @@ type shellWorld struct {
 	exitCode  int
 	closeLogs func()
 	raw       []string // payloads of the tea.RawMsg the app asked to write to the terminal
+	closed    bool     // the current model was closed
 
 	// asyncAfter, when set, parks a command that takes longer in background (see run); zero
 	// runs every command to the end inside the key press.
@@ -111,6 +112,7 @@ func (w *shellWorld) start() error {
 	}
 	w.opts, w.closeLogs = opts, closeLogs
 	w.model = app.New(opts)
+	w.closed = false
 	w.started = true
 	return w.send(tea.WindowSizeMsg{Width: w.width, Height: w.height})
 }
@@ -183,12 +185,22 @@ func (w *shellWorld) drain(until func() bool, timeout time.Duration) error {
 	}
 }
 
+// closeModel closes the current model once: the first quit closes it, and so does the end of the
+// scenario when the model never quit.
+func (w *shellWorld) closeModel() {
+	if !w.closed {
+		w.closed = true
+		_ = w.model.Close()
+	}
+}
+
 func (w *shellWorld) handle(msg tea.Msg) error {
 	switch msg := msg.(type) {
 	case nil:
 		return nil
 	case tea.QuitMsg:
 		w.quit = true
+		w.closeModel() // what cli.runTUI does once the program stopped
 		return nil
 	case tea.BatchMsg:
 		for _, c := range msg {

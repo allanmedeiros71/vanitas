@@ -101,6 +101,7 @@ func (w *sessionWorld) startArgs(args []string) error {
 	}
 	w.opts, w.closeLogs = opts, closeLogs
 	w.model = app.New(opts)
+	w.closed = false
 	w.started = true
 	if err := w.send(tea.WindowSizeMsg{Width: w.width, Height: w.height}); err != nil {
 		return err
@@ -218,7 +219,7 @@ func (w *sessionWorld) keyringEmpty(name string) error {
 }
 
 func (w *sessionWorld) end() {
-	_ = w.model.Close()
+	w.closeModel()
 	w.cleanup()
 }
 
