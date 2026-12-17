@@ -20,17 +20,29 @@ type qSession struct {
 	ctxDone   atomic.Int32
 	cancelled atomic.Int32
 	closed    atomic.Int32
+	database  string // the database the session was opened for
+	mu        sync.Mutex
+	ran       []string // the statements it was given
 }
 
 var qSessions sync.Map // *tabConn -> *qSession
 
-func (c *tabConn) OpenSession(context.Context, string) (db.Session, error) {
-	s := &qSession{started: make(chan struct{}, 4)}
+func (c *tabConn) OpenSession(_ context.Context, database string) (db.Session, error) {
+	s := &qSession{started: make(chan struct{}, 4), database: database}
 	qSessions.Store(c, s)
 	return s, nil
 }
 
+func (s *qSession) statements() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.ran...)
+}
+
 func (s *qSession) Run(ctx context.Context, sql string) (db.Result, error) {
+	s.mu.Lock()
+	s.ran = append(s.ran, sql)
+	s.mu.Unlock()
 	s.started <- struct{}{}
 	if strings.Contains(sql, "sleep") {
 		<-ctx.Done()

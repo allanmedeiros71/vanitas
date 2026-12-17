@@ -37,4 +37,4 @@ vanitas ─ conn: $DIR/seed.db ─ db: seed.db
 │                            ││                                                                                        │
 ╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
 connected to $DIR/seed.db · SQLite <version>                                                                            
-enter open  l/h expand/collapse  / filter  R reload  ␣ menu  ? help                                                     
+enter open  s select  i insert  / filter  R reload  ␣ menu  ? help                                                      

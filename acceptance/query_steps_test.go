@@ -31,8 +31,49 @@ func registerQuerySteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	sc.Step(`^the tab bar shows `+text+` then `+text+`$`, w.tabsInOrder)
 	sc.Step(`^the tab bar does not show `+text+`$`, w.tabBarLacks)
 	sc.Step(`^the editor cursor is at line (\d+), column (\d+)$`, w.editorCursorIs)
+	sc.Step(`^the quick search lists `+text+` first$`, w.quickSearchFirst)
+	sc.Step(`^the quick search lists `+text+`$`, func(t string) error { return w.quickSearchHas(t, true) })
+	sc.Step(`^the quick search shows `+text+`$`, func(t string) error { return w.quickSearchHas(t, true) })
+	sc.Step(`^the explorer did not load any node$`, w.explorerLoadedNothing)
 	sc.Step(`^the file `+text+` in the configuration directory has mode (0\d+)$`, w.configFileMode)
 	sc.Step(`^the file `+text+` in the configuration directory contains `+text+`$`, w.configFileContains)
+}
+
+func (w *tuiWorld) quickSearchLines() ([]string, error) {
+	lines, ok := w.model.QuickSearchLines()
+	if !ok {
+		return nil, fmt.Errorf("the quick search is not open:\n%s", w.screen())
+	}
+	return lines, nil
+}
+
+func (w *tuiWorld) quickSearchFirst(t string) error {
+	lines, err := w.quickSearchLines()
+	if err != nil {
+		return err
+	}
+	if len(lines) == 0 || !strings.HasPrefix(lines[0], unescape(t)) {
+		return fmt.Errorf("the quick search starts with %v, want %q", lines, unescape(t))
+	}
+	return nil
+}
+
+func (w *tuiWorld) quickSearchHas(t string, want bool) error {
+	lines, err := w.quickSearchLines()
+	if err != nil {
+		return err
+	}
+	if got := strings.Contains(strings.Join(lines, "\n"), unescape(t)); got != want {
+		return fmt.Errorf("the quick search shows %q: %v, want %v:\n%s", unescape(t), got, want, strings.Join(lines, "\n"))
+	}
+	return nil
+}
+
+func (w *tuiWorld) explorerLoadedNothing() error {
+	if got := w.model.ExplorerLoads(); got != w.loads {
+		return fmt.Errorf("the explorer started %d loads since the connection finished, want none (had %d)", got-w.loads, w.loads)
+	}
+	return nil
 }
 
 // tabsInOrder checks that the tabs a and b are open, a before b.
