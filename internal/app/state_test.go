@@ -245,7 +245,7 @@ func TestACorruptStateFileIsReportedAndLeftUntouched(t *testing.T) {
 	if err := os.WriteFile(opts.Paths.State, []byte("not a database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := sized(New(opts), 120, 40)
+	m := sized(newTestModel(t, opts), 120, 40)
 	m = runCmd(m, m.Init())
 	if !strings.Contains(screen(m), "could not open state.db") {
 		t.Fatalf("no warning:\n%s", screen(m))

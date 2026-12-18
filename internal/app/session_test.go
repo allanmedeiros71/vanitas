@@ -93,7 +93,7 @@ func started(t *testing.T, tg conn.Target) Model {
 	t.Helper()
 	opts := testOptions(t, "vanitas")
 	opts.Start.Target = &tg
-	m := New(opts)
+	m := newTestModel(t, opts)
 	if got := m.status; got != "Connecting to "+tg.Conn.Name+"…" {
 		t.Fatalf("status before connecting %q", got)
 	}
@@ -143,7 +143,7 @@ func TestTitleBar(t *testing.T) {
 
 func TestNoConnectionTitle(t *testing.T) {
 	t.Parallel()
-	m := sized(New(testOptions(t, "vanitas")), 120, 40)
+	m := sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40)
 	if got := strings.TrimRight(title(m), " "); got != "vanitas ─ no connection" {
 		t.Fatalf("title %q", got)
 	}
@@ -320,7 +320,7 @@ func TestStartWithWarningsKeepsThem(t *testing.T) {
 	opts.Warnings = []string{"a warning"}
 	tg := target("warned", "up", "")
 	opts.Start.Target = &tg
-	if got := New(opts).status; got != "a warning" {
+	if got := newTestModel(t, opts).status; got != "a warning" {
 		t.Fatalf("status %q", got)
 	}
 }

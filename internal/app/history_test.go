@@ -95,7 +95,7 @@ func TestStatementsOfOneRunAreWrittenOldestFirstWhateverTheArrivalOrder(t *testi
 
 func TestHistoryWithoutAConnectionSaysSo(t *testing.T) {
 	t.Parallel()
-	m := send(sized(New(testOptions(t, "vanitas")), 120, 40), ctrlKey('h'))
+	m := send(sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40), ctrlKey('h'))
 	if m.status != "not connected" || m.overlay != overlayNone {
 		t.Errorf("status %q overlay %d", m.status, m.overlay)
 	}
@@ -153,7 +153,7 @@ func TestEnterInsertsAtTheCursorOfTheLastQueryTab(t *testing.T) {
 
 func TestInsertWithoutAConnectionOpensNothing(t *testing.T) {
 	t.Parallel()
-	m := New(testOptions(t, "vanitas")).insertIntoEditor("select 1")
+	m := newTestModel(t, testOptions(t, "vanitas")).insertIntoEditor("select 1")
 	if len(m.tabs) != 0 || m.status != "not connected" {
 		t.Errorf("tabs %d status %q", len(m.tabs), m.status)
 	}
@@ -217,7 +217,7 @@ func TestDeleteAllAsksAndOnlyEmptiesTheOpenConnection(t *testing.T) {
 // seeded is a model whose state.db holds buffers and two history entries for each name.
 func seeded(t *testing.T, names ...string) Model {
 	t.Helper()
-	m := New(testOptions(t, "vanitas"))
+	m := newTestModel(t, testOptions(t, "vanitas"))
 	s := openStore(t, m.opts.Paths.State)
 	ctx := context.Background()
 	for _, n := range names {
@@ -322,7 +322,7 @@ func TestRenamingTheOpenConnectionFollowsItsKey(t *testing.T) {
 
 func TestRenamingWithoutAStateFileCreatesNone(t *testing.T) {
 	t.Parallel()
-	m := New(testOptions(t, "vanitas"))
+	m := newTestModel(t, testOptions(t, "vanitas"))
 	m = send(m, connSavedMsg{name: "b", oldName: "a"})
 	if _, err := os.Stat(m.opts.Paths.State); !os.IsNotExist(err) {
 		t.Errorf("state.db after a rename: %v", err)
