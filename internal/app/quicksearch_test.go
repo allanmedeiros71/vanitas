@@ -111,7 +111,7 @@ func TestHintShowsInTheStatusBar(t *testing.T) {
 
 func TestQuickSearchNeedsAConnection(t *testing.T) {
 	t.Parallel()
-	m := sized(New(testOptions(t, "vanitas")), 120, 40)
+	m := sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40)
 	m = send(m, ctrlKey('p'))
 	if m.status != "not connected" {
 		t.Fatalf("status %q", m.status)

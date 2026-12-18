@@ -45,7 +45,7 @@ func TestCtrlTOpensQueryTabsWithTheLowestFreeNumber(t *testing.T) {
 
 func TestCtrlTWithoutConnectionSaysSo(t *testing.T) {
 	t.Parallel()
-	m := sized(New(testOptions(t, "vanitas")), 120, 40)
+	m := sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40)
 	m = send(m, ctrlKey('t'))
 	if m.status != "not connected" || len(m.tabs) != 0 {
 		t.Errorf("status %q tabs %d", m.status, len(m.tabs))
