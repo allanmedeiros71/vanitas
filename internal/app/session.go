@@ -21,6 +21,9 @@ const (
 	resolveTimeout = 35 * time.Second
 	openTimeout    = 10 * time.Second
 	closeTimeout   = 10 * time.Second
+
+	// queryCloseBudget is how long exit waits for the sessions of the query tabs to close.
+	queryCloseBudget = 3 * time.Second
 )
 
 // Start says what the app does first: Target connects at once; Picker is for the connection picker.
@@ -205,7 +208,10 @@ func (m Model) onDisconnected(msg disconnectedMsg) Model {
 
 // Close closes the open connection, if any. The program calls it once it has stopped.
 func (m Model) Close() error {
+	defer m.state.close()
+	m.flush()
 	m.explorer.Close()
+	m.closeTabsWait(queryCloseBudget)
 	if m.session.conn == nil {
 		return nil
 	}

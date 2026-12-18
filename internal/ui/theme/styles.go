@@ -23,6 +23,11 @@ type Styles struct {
 	// Accent, Header, Zebra, Null, TabActive and TabInactive style the results grid, the table
 	// view and the tab bar.
 	Accent, Header, Zebra, Null, TabActive, TabInactive lipgloss.Style
+	// SQLKeyword ... SQLOperator colour the SQL editor tokens.
+	SQLKeyword, SQLString, SQLNumber, SQLComment, SQLFunction, SQLOperator lipgloss.Style
+	// Cursor is the editor cursor cell, Bracket the matching bracket, LineNumber and
+	// LineNumberCurrent the editor gutter.
+	Cursor, Bracket, LineNumber, LineNumberCurrent lipgloss.Style
 
 	edge, edgeFocused lipgloss.Style
 	thickFocus        bool
@@ -40,28 +45,38 @@ func NewStyles(t Theme, noColor bool) Styles {
 	}
 	rounded, thick := lipgloss.RoundedBorder(), lipgloss.ThickBorder()
 	s := Styles{
-		App:             plain,
-		Title:           fg("accent").Bold(true),
-		TitleProduction: fg("production").Bold(true),
-		StatusSuccess:   fg("success"),
-		PanelTitle:      fg("fg").Bold(true),
-		Muted:           fg("muted"),
-		FooterKey:       fg("accent"),
-		FooterDesc:      fg("muted"),
-		Status:          fg("fg"),
-		StatusWarning:   fg("warning"),
-		StatusError:     fg("error"),
-		ModalTitle:      fg("accent").Bold(true),
-		Selected:        plain.Reverse(true),
-		Accent:          fg("accent"),
-		Header:          fg("fg").Bold(true),
-		Zebra:           plain,
-		Null:            fg("null"),
-		TabActive:       fg("focus").Bold(true),
-		TabInactive:     fg("muted"),
-		edge:            fg("border"),
-		edgeFocused:     fg("focus"),
-		thickFocus:      noColor,
+		App:               plain,
+		Title:             fg("accent").Bold(true),
+		TitleProduction:   fg("production").Bold(true),
+		StatusSuccess:     fg("success"),
+		PanelTitle:        fg("fg").Bold(true),
+		Muted:             fg("muted"),
+		FooterKey:         fg("accent"),
+		FooterDesc:        fg("muted"),
+		Status:            fg("fg"),
+		StatusWarning:     fg("warning"),
+		StatusError:       fg("error"),
+		ModalTitle:        fg("accent").Bold(true),
+		Selected:          plain.Reverse(true),
+		Accent:            fg("accent"),
+		Header:            fg("fg").Bold(true),
+		Zebra:             plain,
+		Null:              fg("null"),
+		TabActive:         fg("focus").Bold(true),
+		TabInactive:       fg("muted"),
+		SQLKeyword:        fg("sql_keyword"),
+		SQLString:         fg("sql_string"),
+		SQLNumber:         fg("sql_number"),
+		SQLComment:        fg("sql_comment"),
+		SQLFunction:       fg("sql_function"),
+		SQLOperator:       fg("sql_operator"),
+		Cursor:            plain.Reverse(true),
+		Bracket:           fg("accent").Bold(true),
+		LineNumber:        fg("muted"),
+		LineNumberCurrent: fg("fg"),
+		edge:              fg("border"),
+		edgeFocused:       fg("focus"),
+		thickFocus:        noColor,
 	}
 	s.Panel = fg("border").Border(rounded)
 	s.PanelFocused = plain.Border(rounded)

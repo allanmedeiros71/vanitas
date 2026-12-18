@@ -32,7 +32,7 @@ func TestDefaultsKnowsEveryScope(t *testing.T) {
 	r := Defaults()
 	for _, s := range []Scope{
 		"global", "explorer", "editor.normal", "editor.insert",
-		"grid", "table", "tabs", "connpicker", "help", "leader", "prompt",
+		"grid", "table", "tabs", "query", "history", "quicksearch", "connpicker", "help", "leader", "prompt",
 	} {
 		if !r.known(s) {
 			t.Errorf("scope %q is not known", s)
@@ -56,6 +56,9 @@ func TestDefaultsTable(t *testing.T) {
 			{ID: "help", Scope: ScopeGlobal, Desc: "help", Keys: []string{"?"}, Footer: true},
 			{ID: "leader", Scope: ScopeGlobal, Desc: "menu", Keys: []string{"space"}, Footer: true},
 			{ID: "quit", Scope: ScopeGlobal, Desc: "quit", Keys: []string{"ctrl+q"}, Footer: true},
+			{ID: "new_query_tab", Scope: ScopeGlobal, Desc: "new query tab", Keys: []string{"ctrl+t"}},
+			{ID: "history", Scope: ScopeGlobal, Desc: "history", Keys: []string{"ctrl+h"}},
+			{ID: "quick_search", Scope: ScopeGlobal, Desc: "quick search", Keys: []string{"ctrl+p"}},
 		},
 		ScopeHelp: {
 			{ID: "close", Scope: ScopeHelp, Desc: "close", Keys: []string{"esc"}, Footer: true},
@@ -90,6 +93,12 @@ func TestDefaultsTable(t *testing.T) {
 		ScopeLeader: {
 			{ID: "switch_connection", Scope: ScopeLeader, Desc: "switch connection", Keys: []string{"c"}, Footer: true},
 			{ID: "disconnect", Scope: ScopeLeader, Desc: "disconnect", Keys: []string{"x"}, Footer: true},
+			{ID: "new_query_tab", Scope: ScopeLeader, Desc: "new query tab", Keys: []string{"n"}, Footer: true},
+			{ID: "run_buffer", Scope: ScopeLeader, Desc: "run buffer", Keys: []string{"a"}, Footer: true},
+			{ID: "cancel_query", Scope: ScopeLeader, Desc: "cancel query", Keys: []string{"z"}, Footer: true},
+			{ID: "history", Scope: ScopeLeader, Desc: "history", Keys: []string{"h"}, Footer: true},
+			{ID: "quick_search", Scope: ScopeLeader, Desc: "quick search", Keys: []string{"p"}, Footer: true},
+			{ID: "maximize", Scope: ScopeLeader, Desc: "maximize panel", Keys: []string{"m"}, Footer: true},
 			{ID: "toggle_explorer", Scope: ScopeLeader, Desc: "toggle explorer", Keys: []string{"e"}, Footer: true},
 			{ID: "switch_theme", Scope: ScopeLeader, Desc: "switch theme", Keys: []string{"t"}, Footer: true},
 			{ID: "quit", Scope: ScopeLeader, Desc: "quit", Keys: []string{"q"}, Footer: true},
@@ -125,6 +134,8 @@ func TestDefaultsPhase3Scopes(t *testing.T) {
 			{"reload", "reload", []string{"R"}},
 			{"first", "first line", []string{"g g"}},
 			{"last", "last line", []string{"G"}},
+			{"select", "select", []string{"s"}},
+			{"insert", "insert", []string{"i"}},
 		},
 		ScopeGrid: {
 			{"left", "left", []string{"left", "h"}},
@@ -179,6 +190,110 @@ func TestDefaultsPhase3Scopes(t *testing.T) {
 	}
 }
 
+func TestDefaultsPhase4Scopes(t *testing.T) {
+	t.Parallel()
+	type ak struct {
+		id     string
+		desc   string
+		keys   []string
+		footer bool
+	}
+	want := map[Scope][]ak{
+		ScopeEditorInsert: {
+			{"run", "run", []string{"ctrl+enter", "ctrl+r"}, false},
+			{"run_all", "run all", []string{"alt+enter", "ctrl+shift+enter"}, false},
+			{"cancel", "cancel", []string{"ctrl+c"}, false},
+			{"history", "history", []string{"ctrl+h"}, false},
+			{"quick_search", "search", []string{"ctrl+p"}, false},
+			{"maximize", "maximize", []string{"ctrl+w"}, false},
+			{"undo", "undo", []string{"ctrl+z"}, false},
+			{"redo", "redo", []string{"ctrl+y"}, false},
+			{"indent", "indent", []string{"tab"}, false},
+			{"clear_selection", "clear selection", []string{"esc"}, false},
+			{"left", "left", []string{"left"}, false},
+			{"right", "right", []string{"right"}, false},
+			{"up", "up", []string{"up"}, false},
+			{"down", "down", []string{"down"}, false},
+			{"line_start", "line start", []string{"home"}, false},
+			{"line_end", "line end", []string{"end"}, false},
+			{"page_up", "page up", []string{"pgup"}, false},
+			{"page_down", "page down", []string{"pgdown"}, false},
+			{"select_left", "select left", []string{"shift+left"}, false},
+			{"select_right", "select right", []string{"shift+right"}, false},
+			{"select_up", "select up", []string{"shift+up"}, false},
+			{"select_down", "select down", []string{"shift+down"}, false},
+		},
+		ScopeQuery: {
+			{"result_1", "result 1", []string{"1"}, false},
+			{"result_2", "result 2", []string{"2"}, false},
+			{"result_3", "result 3", []string{"3"}, false},
+			{"result_4", "result 4", []string{"4"}, false},
+			{"result_5", "result 5", []string{"5"}, false},
+			{"result_6", "result 6", []string{"6"}, false},
+			{"result_7", "result 7", []string{"7"}, false},
+			{"result_8", "result 8", []string{"8"}, false},
+			{"result_9", "result 9", []string{"9"}, false},
+		},
+		ScopeHistory: {
+			{"up", "up", []string{"up", "k"}, false},
+			{"down", "down", []string{"down", "j"}, false},
+			{"filter", "filter", []string{"/"}, true},
+			{"insert", "insert", []string{"enter"}, true},
+			{"copy", "copy", []string{"y"}, true},
+			{"delete", "delete", []string{"d"}, true},
+			{"delete_all", "delete all", []string{"D"}, true},
+			{"close", "close", []string{"esc"}, true},
+		},
+		ScopeQuickSearch: {
+			{"up", "up", []string{"up", "ctrl+p"}, false},
+			{"down", "down", []string{"down", "ctrl+n"}, false},
+			{"open", "open", []string{"enter"}, true},
+			{"close", "close", []string{"esc"}, true},
+		},
+	}
+	r := Defaults()
+	for s, list := range want {
+		var w []Action
+		for _, a := range list {
+			w = append(w, Action{ID: a.id, Scope: s, Desc: a.desc, Keys: a.keys, Footer: a.footer})
+		}
+		if got := r.Actions(s); !reflect.DeepEqual(got, w) {
+			t.Errorf("Actions(%s) = %+v, want %+v", s, got, w)
+		}
+	}
+}
+
+func TestDefaultsPhase4Matches(t *testing.T) {
+	t.Parallel()
+	r := Defaults()
+	for _, tc := range []struct {
+		scope Scope
+		key   string
+		id    string
+		ok    bool
+	}{
+		{ScopeEditorInsert, "ctrl+r", "run", true},
+		{ScopeEditorInsert, "ctrl+enter", "run", true},
+		{ScopeEditorInsert, "ctrl+shift+enter", "run_all", true},
+		{ScopeEditorInsert, "alt+enter", "run_all", true},
+		{ScopeEditorInsert, "ctrl+h", "history", true},
+		{ScopeLeader, "z", "cancel_query", true},
+		{ScopeLeader, "k", "", false},
+		{ScopeGlobal, "ctrl+t", "new_query_tab", true},
+		{ScopeGlobal, "ctrl+p", "quick_search", true},
+		{ScopeGlobal, "ctrl+h", "history", true},
+		{ScopeQuery, "9", "result_9", true},
+	} {
+		id, ok := r.Match(tc.scope, tc.key)
+		if id != tc.id || ok != tc.ok {
+			t.Errorf("Match(%s, %q) = %q, %v; want %q, %v", tc.scope, tc.key, id, ok, tc.id, tc.ok)
+		}
+	}
+	if a := r.Actions(ScopeLeader); len(a) != 12 || a[2].ID != "new_query_tab" || a[8].ID != "toggle_explorer" {
+		t.Errorf("leader order wrong: %+v", a)
+	}
+}
+
 func TestIsPrefix(t *testing.T) {
 	t.Parallel()
 	r := Defaults()
@@ -218,7 +333,11 @@ func TestIsPrefixFollowsOverrides(t *testing.T) {
 func TestScopesOnlyWithActionsInOrder(t *testing.T) {
 	t.Parallel()
 	got := Defaults().Scopes()
-	want := []Scope{ScopeGlobal, ScopeExplorer, ScopeGrid, ScopeTable, ScopeTabs, ScopeConnPicker, ScopeConnForm, ScopeHelp, ScopeLeader, ScopePrompt, ScopeConfirm}
+	want := []Scope{
+		ScopeGlobal, ScopeExplorer, ScopeEditorInsert, ScopeGrid, ScopeTable, ScopeTabs,
+		ScopeQuery, ScopeHistory, ScopeQuickSearch, ScopeConnPicker, ScopeConnForm, ScopeHelp,
+		ScopeLeader, ScopePrompt, ScopeConfirm,
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Scopes() = %v, want %v", got, want)
 	}
@@ -301,6 +420,9 @@ func TestBindings(t *testing.T) {
 		{"help", true, []string{"?"}, "?", "help"},
 		{"leader", true, []string{"f2"}, "f2", "menu"},
 		{"quit", true, []string{"ctrl+q", "space"}, "ctrl+q/␣", "quit"},
+		{"new_query_tab", false, []string{"ctrl+t"}, "ctrl+t", "new query tab"},
+		{"history", false, []string{"ctrl+h"}, "ctrl+h", "history"},
+		{"quick_search", false, []string{"ctrl+p"}, "ctrl+p", "quick search"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("Bindings = %d rows, want %d: %+v", len(got), len(want), got)

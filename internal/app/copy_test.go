@@ -42,7 +42,7 @@ func copyModel(t *testing.T, c clipboard.Copier) Model {
 	t.Helper()
 	opts := testOptions(t, "vanitas")
 	opts.Clipboard = c
-	return sized(New(opts), 120, 40)
+	return sized(newTestModel(t, opts), 120, 40)
 }
 
 func TestCopyUsesTheSystemClipboard(t *testing.T) {

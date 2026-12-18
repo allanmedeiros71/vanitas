@@ -70,12 +70,13 @@ func (m Model) onPickerMsg(msg tea.Msg) (Model, tea.Cmd) {
 	case connpicker.FormCancelledMsg:
 		m.formOpen = false
 	case connSavedMsg:
-		return m.onConnSaved(msg), nil
+		return m.onConnSaved(msg)
 	case connpicker.DeleteMsg:
 		m.confirm = confirm.New(
 			fmt.Sprintf("Delete connection %q?", msg.Conn.Name),
 			"The saved password is removed from the keyring too.", m.st, m.registry())
 		m.deleting = msg.Conn.Name
+		m.confirming = confirmConnection
 		m.overlay = overlayConfirm
 	case connpicker.ClosedMsg:
 		m.pickerOpen = false
@@ -85,6 +86,9 @@ func (m Model) onPickerMsg(msg tea.Msg) (Model, tea.Cmd) {
 
 // onConfirm handles the answer of the delete confirmation.
 func (m Model) onConfirm(msg tea.Msg) (Model, tea.Cmd) {
+	if m.confirming == confirmHistory {
+		return m.onHistoryConfirm(msg)
+	}
 	m.overlay = overlayNone
 	name := m.deleting
 	m.deleting = ""
@@ -198,17 +202,24 @@ func deleteCmd(s *conn.Store, sec conn.Secrets, name string) tea.Cmd {
 	}
 }
 
-func (m Model) onDeleted(msg deletedMsg) Model {
+// onDeleted shows the outcome of a delete; a deleted connection's history and buffers are
+// forgotten too (S-04-05).
+func (m Model) onDeleted(msg deletedMsg) (Model, tea.Cmd) {
 	if msg.err != nil {
 		m.status, m.statusKind = fmt.Sprintf("could not save connections: %v", msg.err), statusError
-		return m
+		return m, nil
 	}
 	m.picker = m.picker.SetConnections(m.savedConnections())
 	m.status, m.statusKind = "deleted "+msg.name, statusSuccess
 	if msg.warning != "" {
 		m.status, m.statusKind = m.status+" · "+msg.warning, statusWarning
 	}
-	return m
+	if m.stateKey == msg.name {
+		// the open connection no longer exists: the live session stops writing under its name
+		m.state.dropPending(msg.name)
+		m.stateKey = ""
+	}
+	return m, m.state.forgetCmd(msg.name)
 }
 
 // editReadyMsg says whether the keyring holds a password for the connection about to be edited.
@@ -249,7 +260,8 @@ func (m Model) formKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // connSavedMsg is the outcome of saving a connection from the form.
 type connSavedMsg struct {
 	name    string
-	warning bool // the keyring was unavailable
+	oldName string // the name before an edit; "" for a new connection
+	warning bool   // the keyring was unavailable
 	err     error
 }
 
@@ -281,11 +293,13 @@ func saveCmd(s *conn.Store, sec conn.Secrets, msg connpicker.SaveMsg) tea.Cmd {
 				_ = s.Update(c.Name, prev)
 			}
 		}
-		return connSavedMsg{name: c.Name, warning: warn != "", err: err}
+		return connSavedMsg{name: c.Name, oldName: msg.OldName, warning: warn != "", err: err}
 	}
 }
 
-func (m Model) onConnSaved(msg connSavedMsg) Model {
+// onConnSaved closes the form on success; a renamed connection takes its history and buffers
+// along (D-61), and the open one keeps saving under the new name.
+func (m Model) onConnSaved(msg connSavedMsg) (Model, tea.Cmd) {
 	if msg.err != nil {
 		var fe *conn.FieldError
 		if errors.As(msg.err, &fe) {
@@ -293,7 +307,7 @@ func (m Model) onConnSaved(msg connSavedMsg) Model {
 		} else {
 			m.form = m.form.SetError(fmt.Errorf("could not save connections: %w", msg.err))
 		}
-		return m
+		return m, nil
 	}
 	m.formOpen = false
 	m.picker = m.picker.SetConnections(m.savedConnections()).Select(msg.name)
@@ -301,7 +315,13 @@ func (m Model) onConnSaved(msg connSavedMsg) Model {
 	if msg.warning {
 		m.status, m.statusKind = "saved "+msg.name+"; keyring unavailable, the password will be asked when connecting", statusWarning
 	}
-	return m
+	if msg.oldName == "" || msg.oldName == msg.name {
+		return m, nil
+	}
+	if m.stateKey == msg.oldName {
+		m.stateKey = msg.name
+	}
+	return m, m.state.renameCmd(msg.oldName, msg.name)
 }
 
 // bodyView is the body of the screen: an overlay, the form, the picker, or the shell.

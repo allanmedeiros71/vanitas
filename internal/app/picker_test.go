@@ -89,7 +89,7 @@ func pickerModel(t *testing.T, conns ...conn.Connection) (Model, *memSecrets, st
 	sec := &memSecrets{m: map[string]string{}}
 	opts.Store, opts.Resolver = s, conn.Resolver{Secrets: sec}
 	opts.Start.Picker = true
-	return sized(New(opts), 120, 40), sec, path
+	return sized(newTestModel(t, opts), 120, 40), sec, path
 }
 
 func lastLines(m Model) (status, footer string) {
@@ -193,7 +193,7 @@ func TestFailedStartTargetOpensThePickerSelectingIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts.Store, opts.Start.Target = s, &conn.Target{Conn: bad}
-	m := sized(New(opts), 120, 40)
+	m := sized(newTestModel(t, opts), 120, 40)
 	if m.pickerOpen {
 		t.Fatal("the picker opened before the connection failed")
 	}

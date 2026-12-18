@@ -21,20 +21,20 @@ vanitas ─ no connection
 │                            │╭─Results────────────────────────────────────────────────────────────────────────────────╮
 │                            ││No results                                                                              │
 │                            ││                                                                                        │
-│                            ││                                                                                        │
-│                            ││                                                                                        │
-│                            ││                                                                                        │
-│                            ││                                                                                        │
-│                            ││                                                                                        │
-│                            ││                                                                                        │
 │                            ││                                                                 ╭──────────────────────╮
 │                            ││                                                                 │ Menu                 │
 │                            ││                                                                 │ c  switch connection │
 │                            ││                                                                 │ x  disconnect        │
+│                            ││                                                                 │ n  new query tab     │
+│                            ││                                                                 │ a  run buffer        │
+│                            ││                                                                 │ z  cancel query      │
+│                            ││                                                                 │ h  history           │
+│                            ││                                                                 │ p  quick search      │
+│                            ││                                                                 │ m  maximize panel    │
 │                            ││                                                                 │ e  toggle explorer   │
 │                            ││                                                                 │ t  switch theme      │
 │                            ││                                                                 │ q  quit              │
 │                            ││                                                                 │ esc  close           │
 ╰────────────────────────────╯╰─────────────────────────────────────────────────────────────────╰──────────────────────╯
                                                                                                                         
-c switch connection  x disconnect  e toggle explorer  t switch theme  q quit  esc close                                 
+c switch connection  x disconnect  n new query tab  a run buffer  z cancel query  h history  p quick search             

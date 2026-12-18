@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -15,6 +16,7 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/ui/explorer"
 	"github.com/allanmedeiros71/vanitas/internal/ui/grid"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
+	"github.com/allanmedeiros71/vanitas/internal/ui/querytab"
 	"github.com/allanmedeiros71/vanitas/internal/ui/safe"
 	"github.com/allanmedeiros71/vanitas/internal/ui/tabletab"
 )
@@ -52,10 +54,27 @@ var tabHandlers = func() map[string]handler {
 	return h
 }()
 
-// hasTab reports whether a table tab is active.
-func (m Model) hasTab() bool { return len(m.tabs) > 0 }
+// workTab is a tab of the main area: a table tab or a query tab.
+type workTab struct {
+	query bool           // true: a query tab
+	table tabletab.Model // set when !query
+	q     querytab.Model // set when query
+}
 
-// mainPanel is the panel the editor key reaches: the table tabs replace the editor placeholder.
+// close releases what the tab holds.
+func (t workTab) close() {
+	if t.query {
+		t.q.Close()
+		return
+	}
+	t.table.Close()
+}
+
+// hasTab reports whether a table tab is active.
+func (m Model) hasTab() bool { return len(m.tabs) > 0 && !m.tabs[m.activeTab].query }
+
+// mainPanel is the panel the editor key reaches: a table tab replaces the editor placeholder, a
+// query tab has its own editor.
 func (m Model) mainPanel() panel {
 	if m.hasTab() {
 		return panelResults
@@ -69,22 +88,31 @@ func (m Model) Tabs() (titles []string, active int) { return m.tabTitles(), m.ac
 
 // GridSnapshot returns the grid of the active table tab (read-only view for tests).
 func (m Model) GridSnapshot() (grid.Snapshot, bool) {
+	if q, _, ok := m.activeQuery(); ok {
+		return q.Snapshot()
+	}
 	if !m.hasTab() {
 		return grid.Snapshot{}, false
 	}
-	return m.tabs[m.activeTab].Snapshot(), true
+	return m.tabs[m.activeTab].table.Snapshot(), true
 }
 
-// tabTitles names the tabs: the object name, qualified by its schema when another tab has the
-// same name.
+// tabTitles names the tabs: a query tab its title; a table tab the object name, qualified by its
+// schema when another table tab has the same name.
 func (m Model) tabTitles() []string {
 	count := map[string]int{}
 	for _, t := range m.tabs {
-		count[t.Object().Name]++
+		if !t.query {
+			count[t.table.Object().Name]++
+		}
 	}
 	out := make([]string, len(m.tabs))
 	for i, t := range m.tabs {
-		o := t.Object()
+		if t.query {
+			out[i] = safe.Text(t.q.Title())
+			continue
+		}
+		o := t.table.Object()
 		title := o.Name
 		if count[o.Name] > 1 {
 			q := o.Schema
@@ -108,6 +136,8 @@ func (m Model) onTableMsg(msg tea.Msg) (Model, tea.Cmd) {
 		return m.onTabMsg(msg)
 	case tabletab.StatusMsg:
 		return m.onTabStatus(msg), nil
+	case querytab.StatusMsg:
+		return m.onQueryStatus(msg), nil
 	case grid.SortMsg, grid.CopyMsg:
 		return m.onGridMsg(msg)
 	case copiedMsg:
@@ -125,7 +155,10 @@ func (m Model) onOpen(msg explorer.OpenMsg) (Model, tea.Cmd) {
 	m.focus = panelResults
 	m.status, m.statusKind = "", statusInfo
 	for i, t := range m.tabs {
-		o := t.Object()
+		if t.query {
+			continue
+		}
+		o := t.table.Object()
 		if o.Database == msg.Object.Database && o.Schema == msg.Object.Schema && o.Name == msg.Object.Name {
 			m.activeTab = i
 			return m, nil
@@ -147,16 +180,17 @@ func (m Model) onOpen(msg explorer.OpenMsg) (Model, tea.Cmd) {
 		Styles:   m.st,
 		Registry: m.registry(),
 	})
-	m.tabs = append(slices.Clone(m.tabs), tab)
+	m.tabs = append(slices.Clone(m.tabs), workTab{table: tab})
 	m.activeTab = len(m.tabs) - 1
 	return m, tab.Init()
 }
 
-// onTabMsg routes a message to the tab it names; an unknown tab (closed meanwhile) drops it.
+// onTabMsg routes a message to the tab it names (tabletab.Msg and querytab.Msg are the same
+// interface, and tab ids are unique across both kinds); an unknown tab (closed meanwhile) drops it.
 func (m Model) onTabMsg(msg tabletab.Msg) (Model, tea.Cmd) {
-	i := slices.IndexFunc(m.tabs, func(t tabletab.Model) bool { return t.ID() == msg.TabID() })
+	i := slices.IndexFunc(m.tabs, func(t workTab) bool { return !t.query && t.table.ID() == msg.TabID() })
 	if i < 0 {
-		return m, nil
+		return m.onQueryMsg(msg)
 	}
 	if _, ok := msg.(tabletab.PageMsg); ok {
 		m.status, m.statusKind = "", statusInfo // a message about the previous page is stale
@@ -167,7 +201,7 @@ func (m Model) onTabMsg(msg tabletab.Msg) (Model, tea.Cmd) {
 func (m Model) updateTab(i int, msg tea.Msg) (Model, tea.Cmd) {
 	tabs := slices.Clone(m.tabs)
 	var cmd tea.Cmd
-	tabs[i], cmd = tabs[i].Update(msg)
+	tabs[i].table, cmd = tabs[i].table.Update(msg)
 	m.tabs = tabs
 	return m, cmd
 }
@@ -186,6 +220,10 @@ func (m Model) onTabStatus(msg tabletab.StatusMsg) Model {
 func (m Model) onGridMsg(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case grid.SortMsg:
+		if q, _, ok := m.activeQuery(); ok {
+			q, cmd := q.Update(msg)
+			return m.withActiveQuery(q), cmd
+		}
 		if m.hasTab() {
 			return m.updateTab(m.activeTab, msg)
 		}
@@ -215,7 +253,7 @@ func (m Model) copyCmd(msg grid.CopyMsg) tea.Cmd {
 // for tests).
 func (m Model) Status() (text string, isError bool) {
 	text = m.status
-	if m.hasTab() {
+	if m.hasTab() || m.activeQueryOK() {
 		text = m.tabStatus()
 	}
 	return safe.Text(strings.Join(strings.Fields(text), " ")), m.statusKind == statusError
@@ -224,7 +262,10 @@ func (m Model) Status() (text string, isError bool) {
 // tabKey sends a key of the main area to the active tab when it takes it, else to the tabs scope
 // and global.
 func (m Model) tabKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	if m.tabs[m.activeTab].Captures(msg) {
+	if m.activeQueryOK() {
+		return m.resultsKey(msg)
+	}
+	if m.hasTab() && m.tabs[m.activeTab].table.Captures(msg) {
 		return m.updateTab(m.activeTab, msg)
 	}
 	next, cmd := m.dispatch(msg, []keymap.Scope{keymap.ScopeTabs, keymap.ScopeGlobal}, tabHandlers)
@@ -234,31 +275,53 @@ func (m Model) tabKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // selectTab activates tab i, without wrapping.
 func (m Model) selectTab(i int) Model {
 	m.activeTab = min(max(i, 0), len(m.tabs)-1)
+	return m.fixFocus()
+}
+
+// fixFocus moves the focus off the editor when the active tab is a table tab, which has none.
+func (m Model) fixFocus() Model {
+	if m.hasTab() && m.focus == panelEditor {
+		m.focus = panelResults
+	}
 	return m
 }
 
 // closeTab closes the active tab; it never asks, there is nothing pending to lose.
 func (m Model) closeTab() Model {
 	i := m.activeTab
-	m.tabs[i].Close()
+	m.tabs[i].close()
 	m.tabs = slices.Delete(slices.Clone(m.tabs), i, i+1)
 	m.activeTab = max(min(i, len(m.tabs)-1), 0)
-	return m
+	return m.fixFocus()
 }
 
-// closeTabs closes every table tab (disconnect, connection switch).
+// closeTabs closes every tab of both kinds (disconnect, connection switch).
 func (m Model) closeTabs() Model {
 	for _, t := range m.tabs {
-		t.Close()
+		t.close()
 	}
 	m.tabs, m.activeTab = nil, 0
 	return m
+}
+
+// closeTabsWait closes every tab on exit: the query tabs share budget to cancel their runs and
+// close their sessions.
+func (m Model) closeTabsWait(budget time.Duration) {
+	deadline := time.Now().Add(budget)
+	for _, t := range m.tabs {
+		if t.query {
+			t.q.CloseWait(time.Until(deadline))
+		} else {
+			t.table.Close()
+		}
+	}
 }
 
 // onConnectedTabs closes the tabs of the old connection when a new one was opened.
 func (m Model) onConnectedTabs(msg connectResultMsg) (Model, tea.Cmd) {
 	if msg.err == nil {
 		m = m.closeTabs()
+		m.driver = msg.target.Conn.Driver
 	}
 	return m.onConnected(msg)
 }
@@ -320,7 +383,11 @@ func (m Model) tabStatus() string {
 	if m.status != "" {
 		parts = append(parts, m.status)
 	}
-	parts = append(parts, m.tabs[m.activeTab].StatusSegments()...)
+	if t := m.tabs[m.activeTab]; t.query {
+		parts = append(parts, t.q.StatusSegments()...)
+	} else {
+		parts = append(parts, t.table.StatusSegments()...)
+	}
 	return strings.Join(parts, " · ")
 }
 
@@ -369,13 +436,18 @@ func (m Model) tableFooter() []key.Binding {
 }
 
 // panelFooter is the footer of the focused panel when it has one of its own: the explorer
-// (connected) or a table tab; nil otherwise.
+// (connected), a table tab or a query tab; nil otherwise.
 func (m Model) panelFooter() []key.Binding {
+	_, _, query := m.activeQuery()
 	switch {
 	case m.focus == panelExplorer && m.session.conn != nil:
 		return m.explorerFooter()
 	case m.focus == panelResults && m.hasTab():
 		return m.tableFooter()
+	case m.focus == panelEditor && query:
+		return m.editorFooter()
+	case m.focus == panelResults && query:
+		return m.resultsFooter()
 	}
 	return nil
 }

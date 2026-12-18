@@ -49,6 +49,10 @@ const (
 	actReload   = "reload"
 	actFirst    = "first"
 	actLast     = "last"
+	actSelect   = "select"
+	actInsert   = "insert"
+
+	hintTableOrView = "select a table or view"
 )
 
 // Config is what the explorer needs from the app.
@@ -76,6 +80,25 @@ type TickMsg struct{ Gen int }
 type OpenMsg struct {
 	Object db.Object
 	Driver string
+}
+
+// SelectMsg asks the app to open a query tab selecting from a table or view.
+type SelectMsg struct {
+	Object db.Object
+	Driver string
+	Path   []string // the name below the database level, as the tree shows it (D-46)
+}
+
+// InsertMsg asks the app to insert the name of a table or view into the editor.
+type InsertMsg SelectMsg
+
+// HintMsg is a short message for the status bar.
+type HintMsg struct{ Text string }
+
+// Entry is a loaded object or column, as the quick search lists it.
+type Entry struct {
+	Name, Kind, Path string
+	Object           db.Object
 }
 
 type nodeKind int
@@ -162,6 +185,7 @@ type Model struct {
 	prefix      string
 	win         *window
 	flt         filterState
+	loads       int // loads started so far
 }
 
 // New builds the explorer; Init starts loading the databases.
@@ -253,6 +277,7 @@ func (m Model) start(req request) (Model, tea.Cmd) {
 		req.n.loading = true
 	}
 	m.pending++
+	m.loads++
 	cmd := m.loadCmd(req)
 	if !m.ticking {
 		m.ticking = true
@@ -578,6 +603,8 @@ func (m Model) act(id string) (Model, tea.Cmd) {
 		}
 	case actOpen:
 		return m.enter(n)
+	case actSelect, actInsert:
+		return m.toEditor(n, id == actInsert)
 	case actReload:
 		return m.reload(n)
 	}
@@ -610,6 +637,70 @@ func (m Model) enter(n *node) (Model, tea.Cmd) {
 		return m.expand(n)
 	}
 	return m, nil
+}
+
+// toEditor emits the SelectMsg or InsertMsg of a table or view, else a hint.
+func (m Model) toEditor(n *node, insert bool) (Model, tea.Cmd) {
+	if !n.isTableLike() {
+		return m, func() tea.Msg { return HintMsg{Text: hintTableOrView} }
+	}
+	msg := SelectMsg{Object: n.obj, Driver: m.cfg.Driver, Path: m.objectPath(n)}
+	if insert {
+		return m, func() tea.Msg { return InsertMsg(msg) }
+	}
+	return m, func() tea.Msg { return msg }
+}
+
+// objectPath is the name of an object below the database level as the tree shows it: schema and
+// name, the name alone when the schema level is skipped, database and name for a MySQL database
+// other than the connected one.
+func (m Model) objectPath(n *node) []string {
+	c := container(n)
+	switch {
+	case c != nil && c.kind == nkSchema:
+		return []string{c.label, n.obj.Name}
+	case c != nil && m.cfg.Driver == "mysql" && c.label != m.cfg.Connected:
+		return []string{c.label, n.obj.Name}
+	}
+	return []string{n.obj.Name}
+}
+
+// Loads is the number of loads started so far.
+func (m Model) Loads() int { return m.loads }
+
+// Entries lists the objects and columns below every node expanded at least once; it never loads.
+func (m Model) Entries() []Entry {
+	var out []Entry
+	var walk func(ns []*node)
+	walk = func(ns []*node) {
+		for _, n := range ns {
+			switch n.kind {
+			case nkObject:
+				out = append(out, Entry{Name: n.obj.Name, Kind: string(n.obj.Kind), Path: m.entryPath(n), Object: n.obj})
+			case nkColumn:
+				out = append(out, Entry{Name: n.label, Kind: "column", Path: m.tableName(n.parent), Object: n.parent.obj})
+			}
+			walk(n.filterChildren())
+		}
+	}
+	walk(m.roots)
+	return out
+}
+
+// entryPath is the schema of an object when the schema level is shown, else its database.
+func (m Model) entryPath(n *node) string {
+	if c := container(n); c != nil {
+		return c.label
+	}
+	return n.database
+}
+
+// tableName is schema.table when the schema level is shown, else the table.
+func (m Model) tableName(n *node) string {
+	if c := container(n); c != nil && c.kind == nkSchema {
+		return c.label + "." + n.obj.Name
+	}
+	return n.obj.Name
 }
 
 // container is the node whose objects n belongs to: a schema, or a database without schemas.

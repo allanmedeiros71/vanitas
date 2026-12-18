@@ -15,7 +15,7 @@ func TestOverlaysKeepWindowSize(t *testing.T) {
 	for _, sz := range [][2]int{{80, 24}, {120, 40}, {200, 60}} {
 		for _, hidden := range []bool{false, true} {
 			for _, overlay := range []string{"?", "space"} {
-				m := sized(New(testOptions(t, "vanitas")), sz[0], sz[1])
+				m := sized(newTestModel(t, testOptions(t, "vanitas")), sz[0], sz[1])
 				if hidden {
 					m = presses(m, "space", "e")
 				}
@@ -33,7 +33,7 @@ func TestOverlaysKeepWindowSize(t *testing.T) {
 // the body, and the title bar and status bar rows must stay untouched.
 func TestLeaderPopupIsBottomRight(t *testing.T) {
 	t.Parallel()
-	m := presses(sized(New(testOptions(t, "vanitas")), 120, 40), "space")
+	m := presses(sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40), "space")
 	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
 	if len(lines) != 40 {
 		t.Fatalf("got %d lines", len(lines))

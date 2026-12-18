@@ -34,6 +34,7 @@ type sessionWorld struct {
 	cli     cliWorld
 	env     map[string]string
 	pending tea.Cmd // the first command of the app (Init), run by "the connection finishes"
+	loads   int     // the explorer's loads when "the connection finishes" returned
 	// host and port stand for {host} and {port} in step texts; the integration steps set them.
 	host string
 	port int
@@ -101,6 +102,7 @@ func (w *sessionWorld) startArgs(args []string) error {
 	}
 	w.opts, w.closeLogs = opts, closeLogs
 	w.model = app.New(opts)
+	w.closed = false
 	w.started = true
 	if err := w.send(tea.WindowSizeMsg{Width: w.width, Height: w.height}); err != nil {
 		return err
@@ -128,6 +130,9 @@ func (w *sessionWorld) finish() error {
 	}
 	if got := w.row(1); strings.Contains(got, "Connecting to") {
 		return fmt.Errorf("still connecting: %q", got)
+	}
+	if cmd != nil {
+		w.loads = w.model.ExplorerLoads()
 	}
 	return nil
 }
@@ -218,7 +223,7 @@ func (w *sessionWorld) keyringEmpty(name string) error {
 }
 
 func (w *sessionWorld) end() {
-	_ = w.model.Close()
+	w.closeModel()
 	w.cleanup()
 }
 
