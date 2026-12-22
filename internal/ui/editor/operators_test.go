@@ -123,6 +123,31 @@ func TestOperatorRanges(t *testing.T) {
 		{1, 5, "c w z", "ab cz"},
 		{1, 5, "d e", "ab cd"},
 	})
+	// $ and l cover the last character of a line
+	runTexts(t, "abc", []textCase{
+		{1, 3, "d $", "ab"},
+		{1, 3, "d l", "ab"},
+		{1, 3, "c $ z esc", "abz"},
+		{1, 3, "c l z esc", "abz"},
+		{1, 3, "3 d l", "ab"},
+		{1, 2, "2 d l", "a"},
+		{1, 3, "2 d $", "ab"},
+	})
+	runTexts(t, "", []textCase{{1, 1, "d $", ""}, {1, 1, "c l z", ""}, {1, 1, "c $ z", ""}})
+	// cw on the last character of a word
+	runTexts(t, "one two", []textCase{
+		{1, 3, "c w x esc", "onx two"},
+		{1, 3, "c W x esc", "onx two"},
+		{1, 3, "c 2 w x esc", "onx"},
+		{1, 3, "2 c w x esc", "onx"},
+		{1, 7, "c 2 w x esc", "one twx"},
+	})
+	runTexts(t, "a.b c d", []textCase{
+		{1, 1, "c w x esc", "x.b c d"},
+		{1, 1, "c W x esc", "x c d"},
+		{1, 3, "c W x esc", "a.x c d"},
+		{1, 5, "c 2 w x esc", "a.b x"},
+	})
 	runTexts(t, "a b c d e", []textCase{{1, 1, "2 d 2 w", "e"}})
 	runTexts(t, "f(a, b)", []textCase{{1, 2, "d %", "f"}, {1, 7, "d %", "f"}})
 	runTexts(t, "日本 語x\n\nz", []textCase{{1, 1, "d w", "語x\n\nz"}, {1, 4, "x", "日本 x\n\nz"}})
@@ -168,6 +193,7 @@ func TestYankMessagesAndRegister(t *testing.T) {
 	for seq, want := range map[string]YankMsg{
 		"y y": {"one\n", 1}, "V y": {"one\n", 1}, "3 y y": {"one\ntwo\nthree\n", 3},
 		"y j": {"one\ntwo\n", 2}, "y $": {"ne", 0}, "v l y": {"ne", 0}, "v j y": {"ne\ntw", 0},
+		"l y $": {"e", 0}, "l y l": {"e", 0},
 	} {
 		got, msgs := run(base, seq)
 		if len(msgs) != 1 || msgs[0] != want {

@@ -82,27 +82,19 @@ func (m *Model) operatorKey(id string, n int) {
 
 // operatorMotion applies op to the text a motion covers.
 func (m *Model) operatorMotion(op, id string, n int) {
-	changeWord := false
 	if id == "next_word" || id == "next_big_word" {
-		r, ok := m.runeAt(m.cur)
-		if op != "change" || !ok || unicode.IsSpace(r) {
-			class := wordClass
-			if id == "next_big_word" {
-				class = bigWordClass
-			}
-			m.charOperator(op, m.cur, m.wordRangeEnd(n, class))
-			return
-		}
-		changeWord = true
-		if id == "next_word" {
-			id = "word_end"
-		} else {
-			id = "big_word_end"
-		}
+		m.wordOperator(op, id, n)
+		return
+	}
+	// l covers the last character of the line too, as in vim
+	if id == "right" && m.buf.lineLen(m.cur.Line) > 0 {
+		m.charsOperator(op, n)
+		return
 	}
 	mv := motions[id]
 	to := mv.to(m, n)
-	if to == m.cur && !changeWord {
+	// $ does not move on the last character of a line, and covers it
+	if to == m.cur && (id != "line_end" || m.buf.lineLen(to.Line) == 0) {
 		return
 	}
 	if mv.kind == linewise {
@@ -115,6 +107,29 @@ func (m *Model) operatorMotion(op, id string, n int) {
 		kind = inclusive
 	}
 	from, end := m.charRange(kind, to)
+	m.charOperator(op, from, end)
+}
+
+// wordOperator applies op to the range of w or W. cw on a non-blank ends as ce does, except
+// that on the last character of a word the first count ends there.
+func (m *Model) wordOperator(op, id string, n int) {
+	class, endMotion := wordClass, "word_end"
+	if id == "next_big_word" {
+		class, endMotion = bigWordClass, "big_word_end"
+	}
+	r, ok := m.runeAt(m.cur)
+	if op != "change" || !ok || unicode.IsSpace(r) {
+		m.charOperator(op, m.cur, m.wordRangeEnd(n, class))
+		return
+	}
+	to, ends := m.cur, max(n, 1)
+	if m.classAt(Pos{m.cur.Line, m.cur.Col + 1}, class) != class(r) {
+		ends--
+	}
+	if ends > 0 {
+		to = motions[endMotion].to(m, ends)
+	}
+	from, end := m.charRange(inclusive, to)
 	m.charOperator(op, from, end)
 }
 
@@ -229,11 +244,14 @@ func (m *Model) deleteLines(first, last int) {
 	m.cur = m.rest(Pos{line, m.firstNonBlank(line)})
 }
 
-// deleteChars is x: up to n characters of the line.
-func (m *Model) deleteChars(n int) {
+// charsOperator applies op to up to n characters of the line, from the cursor.
+func (m *Model) charsOperator(op string, n int) {
 	to := Pos{m.cur.Line, min(m.cur.Col+max(n, 1), m.buf.lineLen(m.cur.Line))}
-	m.charOperator("delete", m.cur, to)
+	m.charOperator(op, m.cur, to)
 }
+
+// deleteChars is x.
+func (m *Model) deleteChars(n int) { m.charsOperator("delete", n) }
 
 // openLine is o (below) and O: an empty line, in INSERT.
 func (m *Model) openLine(below bool) {

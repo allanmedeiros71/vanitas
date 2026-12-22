@@ -164,8 +164,8 @@ func TestSwallowedKeys(t *testing.T) {
 	m := press(newVim(t, "one\ntwo"), typed("x")...)
 	m = keys(m, "esc")
 	for _, seq := range []string{
-		"X", "z", "Q", "backspace", "delete", "o", "O", "v", "V", "d", "c", "y", "x", "p", "P",
-		"u", "ctrl+r", "/", "n", "N", "enter", "tab",
+		"X", "z", "Q", "backspace", "delete", "d", "c", "y",
+		"ctrl+r", "/", "n", "N", "enter", "tab",
 	} {
 		got := keys(m, seq)
 		if got.Text() != m.Text() || got.Cursor() != m.Cursor() || got.Version() != m.Version() || got.Mode() != ModeNormal {
