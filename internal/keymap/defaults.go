@@ -8,7 +8,7 @@ const (
 	ScopeEditorNormal Scope = "editor.normal"
 	ScopeEditorInsert Scope = "editor.insert"
 	ScopeCompletion   Scope = "completion"
-	ScopeGrid        Scope = "grid"
+	ScopeGrid         Scope = "grid"
 	ScopeTable        Scope = "table"
 	ScopeTabs         Scope = "tabs"
 	ScopeQuery        Scope = "query"
@@ -20,7 +20,7 @@ const (
 	ScopeLeader       Scope = "leader"
 	ScopePrompt       Scope = "prompt"
 	ScopeFilePrompt   Scope = "fileprompt"
-	ScopeConfirm     Scope = "confirm"
+	ScopeConfirm      Scope = "confirm"
 )
 
 // knownScopes lists every scope in declaration order.
@@ -150,7 +150,7 @@ func otherActions() []Action {
 		{Scope: ScopeCompletion, ID: "next", Keys: []string{"ctrl+n"}, Desc: "next", Footer: true},
 		{Scope: ScopeCompletion, ID: "prev", Keys: []string{"ctrl+p"}, Desc: "prev", Footer: true},
 		{Scope: ScopeCompletion, ID: "close", Keys: []string{"esc"}, Desc: "close", Footer: true},
-		{Scope: ScopeGrid, ID: "left",Keys: []string{"left", "h"}, Desc: "left"},
+		{Scope: ScopeGrid, ID: "left", Keys: []string{"left", "h"}, Desc: "left"},
 		{Scope: ScopeGrid, ID: "down", Keys: []string{"down", "j"}, Desc: "down"},
 		{Scope: ScopeGrid, ID: "up", Keys: []string{"up", "k"}, Desc: "up"},
 		{Scope: ScopeGrid, ID: "right", Keys: []string{"right", "l"}, Desc: "right"},
@@ -245,7 +245,7 @@ func otherActions() []Action {
 		{Scope: ScopePrompt, ID: "cancel", Keys: []string{"esc"}, Desc: "cancel", Footer: true},
 		{Scope: ScopeFilePrompt, ID: "submit", Keys: []string{"enter"}, Desc: "open/save", Footer: true},
 		{Scope: ScopeFilePrompt, ID: "cancel", Keys: []string{"esc"}, Desc: "cancel", Footer: true},
-		{Scope: ScopeConfirm, ID: "yes",Keys: []string{"y"}, Desc: "delete", Footer: true},
+		{Scope: ScopeConfirm, ID: "yes", Keys: []string{"y"}, Desc: "delete", Footer: true},
 		{Scope: ScopeConfirm, ID: "no", Keys: []string{"n", "esc"}, Desc: "cancel", Footer: true},
 	}
 }
