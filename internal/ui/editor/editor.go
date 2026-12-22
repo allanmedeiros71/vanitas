@@ -17,8 +17,9 @@ import (
 type Config struct {
 	Dialect     string // "postgres", "mysql", "sqlite"
 	Styles      theme.Styles
-	Registry    *keymap.Registry // scope editor.insert
+	Registry    *keymap.Registry // scopes editor.insert and editor.normal
 	Placeholder string           // shown muted when the buffer is empty, not part of it
+	Vim         bool             // vim modes; New starts in INSERT
 }
 
 // Model is the editor. Like the other components it has a value receiver, but the buffer and
@@ -37,11 +38,19 @@ type Model struct {
 	ver      uint64
 	lex      chroma.Lexer
 	vw       *viewState
+	mode     Mode
+	count    int    // count typed before a command, 0 for none
+	prefix   string // first key of a two-key sequence
+	find     string // find action waiting for its character
 }
 
 // New builds an empty editor.
 func New(cfg Config) Model {
-	return Model{cfg: cfg, buf: newBuffer(""), lex: lexerFor(cfg.Dialect), vw: &viewState{}}
+	m := Model{cfg: cfg, buf: newBuffer(""), lex: lexerFor(cfg.Dialect), vw: &viewState{}}
+	if cfg.Vim {
+		m.mode = ModeInsert
+	}
+	return m
 }
 
 // lexerFor picks the chroma lexer of a dialect.
@@ -67,7 +76,7 @@ func (m Model) SetText(s string) Model {
 	m.undo, m.redo = nil, nil
 	m.ver++
 	m.vw.vOff, m.vw.hOff = 0, 0
-	return m
+	return m.DropPending()
 }
 
 // Text returns the lines joined by "\n".
@@ -82,6 +91,9 @@ func (m Model) Cursor() Pos { return m.cur }
 // SetCursor moves the cursor, clamped to the buffer, and clears the selection.
 func (m Model) SetCursor(p Pos) Model {
 	m.cur = m.buf.clamp(p)
+	if m.command() {
+		m.cur = m.rest(m.cur)
+	}
 	m.hasSel, m.wantSet, m.canMerge = false, false, false
 	return m
 }
@@ -101,9 +113,17 @@ func (m Model) Selection() (string, bool) {
 	return m.buf.text(s, e), true
 }
 
-// InsertText inserts s at the cursor, replacing the selection, as one undo step.
+// InsertText inserts s at the cursor, replacing the selection, as one undo step. With vim it
+// ends in INSERT; from a command mode on the last character of a line it appends to the line.
 func (m Model) InsertText(s string) Model {
+	if m.command() {
+		m.afterLast()
+	}
 	m.insert(s, false)
+	if m.cfg.Vim {
+		m = m.DropPending()
+		m.mode, m.hasSel = ModeInsert, false
+	}
 	return m
 }
 
@@ -230,6 +250,9 @@ func plainKey(k tea.KeyPressMsg, code rune) bool {
 // Captures reports whether the editor handles k itself; the keys the app handles (run, cancel,
 // history, quick search, maximize) and every other key are left to it.
 func (m Model) Captures(k tea.KeyPressMsg) bool {
+	if m.command() {
+		return m.capturesCommand(k)
+	}
 	if _, ok := m.action(k); ok {
 		return true
 	}
@@ -240,9 +263,17 @@ func (m Model) Captures(k tea.KeyPressMsg) bool {
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.PasteMsg:
-		m.insert(msg.Content, false)
+		if m.command() {
+			m.commandPaste(msg.Content)
+		} else {
+			m.insert(msg.Content, false)
+		}
 	case tea.KeyPressMsg:
-		m.key(msg)
+		if m.command() {
+			m.commandKey(msg)
+		} else {
+			m.key(msg)
+		}
 	}
 	return m, nil
 }
@@ -280,6 +311,9 @@ func (m *Model) run(id string) {
 		m.insert("  ", false)
 	case "clear_selection":
 		m.hasSel = false
+		if m.mode == ModeInsert {
+			m.leaveInsert()
+		}
 	}
 }
 
@@ -366,5 +400,8 @@ func (m *Model) redoStep() {
 func (m *Model) settle(p Pos) {
 	m.ver++
 	m.cur = m.buf.clamp(p)
+	if m.command() {
+		m.cur = m.rest(m.cur)
+	}
 	m.hasSel, m.wantSet, m.canMerge = false, false, false
 }

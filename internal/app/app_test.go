@@ -223,6 +223,54 @@ func TestLeaderPopupCapturesKeys(t *testing.T) {
 	}
 }
 
+func TestPlaceholderEditorHasNoNormalKeys(t *testing.T) {
+	t.Parallel()
+	m := presses(sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40), "alt+2")
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd != nil || screen(next.(Model)) != screen(m) {
+		t.Error("enter did something on the placeholder editor")
+	}
+	s := screen(presses(m, "?"))
+	if !strings.Contains(s, "Help — Editor") || !strings.Contains(s, "Global") || strings.Contains(s, "run all") {
+		t.Errorf("help of the placeholder editor:\n%s", s)
+	}
+}
+
+func TestPhase5LeaderEntriesDoNothingYet(t *testing.T) {
+	t.Parallel()
+	for name, m := range map[string]Model{
+		"no query tab": sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40),
+		"query tab":    queryModel(t, "leader-phase5"),
+	} {
+		if name == "query tab" {
+			m = presses(m, "alt+1")
+		}
+		for _, k := range []string{"f", "E", "o", "w"} {
+			open := presses(m, "space")
+			if !strings.Contains(screen(open), "format SQL") {
+				t.Fatalf("%s: leader not open:\n%s", name, screen(open))
+			}
+			if got := presses(open, k); screen(got) != screen(m) {
+				t.Errorf("%s: ␣ %s changed the screen:\n%s", name, k, screen(got))
+			}
+		}
+	}
+}
+
+func TestLeaderPopupFitsTheSmallestTerminal(t *testing.T) {
+	t.Parallel()
+	s := screen(presses(sized(newTestModel(t, testOptions(t, "vanitas")), 80, 24), "space"))
+	for _, want := range []string{
+		"Menu", "switch connection", "disconnect", "new query tab", "run buffer", "cancel query",
+		"history", "quick search", "maximize panel", "format SQL", "external editor", "open file",
+		"save file", "toggle explorer", "switch theme", "quit", "esc  close",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("popup lacks %q:\n%s", want, s)
+		}
+	}
+}
+
 func TestQuitKeys(t *testing.T) {
 	t.Parallel()
 	m := sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40)

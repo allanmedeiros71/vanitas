@@ -2,6 +2,8 @@ package keymap
 
 import (
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -33,6 +35,7 @@ func TestDefaultsKnowsEveryScope(t *testing.T) {
 	for _, s := range []Scope{
 		"global", "explorer", "editor.normal", "editor.insert",
 		"grid", "table", "tabs", "query", "history", "quicksearch", "connpicker", "help", "leader", "prompt",
+		"completion", "fileprompt",
 	} {
 		if !r.known(s) {
 			t.Errorf("scope %q is not known", s)
@@ -99,7 +102,11 @@ func TestDefaultsTable(t *testing.T) {
 			{ID: "history", Scope: ScopeLeader, Desc: "history", Keys: []string{"h"}, Footer: true},
 			{ID: "quick_search", Scope: ScopeLeader, Desc: "quick search", Keys: []string{"p"}, Footer: true},
 			{ID: "maximize", Scope: ScopeLeader, Desc: "maximize panel", Keys: []string{"m"}, Footer: true},
-			{ID: "toggle_explorer", Scope: ScopeLeader, Desc: "toggle explorer", Keys: []string{"e"}, Footer: true},
+			{ID: "format", Scope: ScopeLeader, Desc: "format SQL", Keys: []string{"f"}, Footer: true},
+			{ID: "external_editor", Scope: ScopeLeader, Desc: "external editor", Keys: []string{"E"}, Footer: true},
+			{ID: "open_file", Scope: ScopeLeader, Desc: "open file", Keys: []string{"o"}, Footer: true},
+			{ID: "save_file", Scope: ScopeLeader, Desc: "save file", Keys: []string{"w"}, Footer: true},
+			{ID: "toggle_explorer", Scope: ScopeLeader,Desc: "toggle explorer", Keys: []string{"e"}, Footer: true},
 			{ID: "switch_theme", Scope: ScopeLeader, Desc: "switch theme", Keys: []string{"t"}, Footer: true},
 			{ID: "quit", Scope: ScopeLeader, Desc: "quit", Keys: []string{"q"}, Footer: true},
 			{ID: "close", Scope: ScopeLeader, Desc: "close", Keys: []string{"esc"}, Footer: true},
@@ -209,7 +216,7 @@ func TestDefaultsPhase4Scopes(t *testing.T) {
 			{"undo", "undo", []string{"ctrl+z"}, false},
 			{"redo", "redo", []string{"ctrl+y"}, false},
 			{"indent", "indent", []string{"tab"}, false},
-			{"clear_selection", "clear selection", []string{"esc"}, false},
+			{"clear_selection", "leave insert / clear selection",[]string{"esc"}, false},
 			{"left", "left", []string{"left"}, false},
 			{"right", "right", []string{"right"}, false},
 			{"up", "up", []string{"up"}, false},
@@ -263,6 +270,47 @@ func TestDefaultsPhase4Scopes(t *testing.T) {
 	}
 }
 
+func TestDefaultsPhase5Scopes(t *testing.T) {
+	t.Parallel()
+	r := Defaults()
+	var got []string
+	for _, a := range r.Actions(ScopeEditorNormal) {
+		if a.Footer {
+			t.Errorf("%s is in the footer", a.ID)
+		}
+		got = append(got, a.ID+"="+strings.Join(a.Keys, ","))
+	}
+	want := strings.Fields(`run=enter,ctrl+enter run_all=alt+enter,ctrl+shift+enter cancel=ctrl+c
+		insert=i append=a insert_line_start=I append_line_end=A open_below=o open_above=O
+		visual=v visual_line=V normal=esc delete=d change=c yank=y delete_char=x paste_after=p
+		paste_before=P undo=u redo=ctrl+r left=h,left down=j,down up=k,up right=l,right next_word=w
+		next_big_word=W prev_word=b prev_big_word=B word_end=e big_word_end=E line_start=0,home
+		first_non_blank=^ line_end=$,end first_line=NONE last_line=G find_char=f find_char_back=F
+		till_char=t till_char_back=T match_bracket=% prev_paragraph={ next_paragraph=} page_up=pgup
+		page_down=pgdown search=/ search_next=n search_prev=N prev_tab=[ next_tab=] history=ctrl+h
+		quick_search=ctrl+p maximize=ctrl+w leader=space help=? next_panel=tab prev_panel=shift+tab`)
+	// "g g" holds a space, which Fields would split
+	want[slices.Index(want, "first_line=NONE")] = "first_line=g g"
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("editor.normal = %q, want %q", got, want)
+	}
+	for s, list := range map[Scope][]string{
+		ScopeCompletion: {"accept=tab:accept", "next=ctrl+n:next", "prev=ctrl+p:prev", "close=esc:close"},
+		ScopeFilePrompt: {"submit=enter:open/save", "cancel=esc:cancel"},
+	} {
+		var rows []string
+		for _, a := range r.Actions(s) {
+			if !a.Footer {
+				t.Errorf("[%s] %s is not in the footer", s, a.ID)
+			}
+			rows = append(rows, a.ID+"="+strings.Join(a.Keys, ",")+":"+a.Desc)
+		}
+		if !reflect.DeepEqual(rows, list) {
+			t.Errorf("Actions(%s) = %q, want %q", s, rows, list)
+		}
+	}
+}
+
 func TestDefaultsPhase4Matches(t *testing.T) {
 	t.Parallel()
 	r := Defaults()
@@ -289,7 +337,7 @@ func TestDefaultsPhase4Matches(t *testing.T) {
 			t.Errorf("Match(%s, %q) = %q, %v; want %q, %v", tc.scope, tc.key, id, ok, tc.id, tc.ok)
 		}
 	}
-	if a := r.Actions(ScopeLeader); len(a) != 12 || a[2].ID != "new_query_tab" || a[8].ID != "toggle_explorer" {
+	if a := r.Actions(ScopeLeader); len(a) != 16 || a[2].ID != "new_query_tab" || a[12].ID != "toggle_explorer" {
 		t.Errorf("leader order wrong: %+v", a)
 	}
 }
@@ -334,9 +382,10 @@ func TestScopesOnlyWithActionsInOrder(t *testing.T) {
 	t.Parallel()
 	got := Defaults().Scopes()
 	want := []Scope{
-		ScopeGlobal, ScopeExplorer, ScopeEditorInsert, ScopeGrid, ScopeTable, ScopeTabs,
-		ScopeQuery, ScopeHistory, ScopeQuickSearch, ScopeConnPicker, ScopeConnForm, ScopeHelp,
-		ScopeLeader, ScopePrompt, ScopeConfirm,
+		ScopeGlobal, ScopeExplorer, ScopeEditorNormal, ScopeEditorInsert, ScopeCompletion,
+		ScopeGrid, ScopeTable, ScopeTabs, ScopeQuery, ScopeHistory, ScopeQuickSearch,
+		ScopeConnPicker, ScopeConnForm, ScopeHelp, ScopeLeader, ScopePrompt, ScopeFilePrompt,
+		ScopeConfirm,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Scopes() = %v, want %v", got, want)
