@@ -77,6 +77,18 @@ func TestInsertAndNormal(t *testing.T) {
 	at(t, keys(newVim(t, "  ").SetMode(ModeNormal), "I"), Pos{0, 2})
 }
 
+func TestCountIsDroppedByInsertCommands(t *testing.T) {
+	t.Parallel()
+	base := normalAt(t, "  ab cd", 1, 5)
+	for key, col := range map[string]int{"3 a": 5, "3 I": 2, "3 A": 7} {
+		got := keys(base, key)
+		if got.Mode() != ModeInsert || got.Cursor() != (Pos{0, col}) || got.count != 0 {
+			t.Errorf("%q: mode %s cursor %v count %d", key, got.Mode(), got.Cursor(), got.count)
+		}
+		at(t, keys(got, "esc"), Pos{0, col - 1})
+	}
+}
+
 func TestEscInInsertClearsTheSelection(t *testing.T) {
 	t.Parallel()
 	m := newVim(t, "abcd")
