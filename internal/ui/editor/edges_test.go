@@ -39,6 +39,14 @@ func TestLineOperatorEdges(t *testing.T) {
 	}
 }
 
+func TestNormalCursorStaysOnLastCharacter(t *testing.T) {
+	t.Parallel()
+	// the NORMAL cursor never rests after the last character of a non-empty line (S-21)
+	at(t, keys(normalAt(t, "abc", 1, 3), "x"), Pos{0, 1})
+	at(t, keys(normalAt(t, "abc", 1, 1), "$"), Pos{0, 2})
+	at(t, keys(normalAt(t, "abc", 1, 3), "d l"), Pos{0, 1})
+}
+
 func TestRegisterSharedFromVisual(t *testing.T) {
 	t.Parallel()
 	reg := &Register{}
