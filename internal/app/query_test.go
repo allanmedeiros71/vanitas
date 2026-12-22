@@ -212,11 +212,11 @@ func TestQueryHelp(t *testing.T) {
 	t.Parallel()
 	m := presses(queryModel(t, "q-help"), "alt+3", "?")
 	s := screen(m)
-	for range 80 { // the help scrolls: collect every page
+	for range 200 { // the help scrolls: collect every page
 		m = send(m, tea.KeyPressMsg{Code: tea.KeyDown})
 		s += screen(m)
 	}
-	for _, want := range []string{"Help — Results", "Editor", "Query", "Results", "Tabs", "Global"} {
+	for _, want := range []string{"Help — Results", "Normal", "Insert", "Query", "Results", "Tabs", "Global"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("help does not show %q:\n%s", want, s)
 		}

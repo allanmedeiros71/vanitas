@@ -15,6 +15,7 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/conn"
 	"github.com/allanmedeiros71/vanitas/internal/db"
 	"github.com/allanmedeiros71/vanitas/internal/state"
+	"github.com/allanmedeiros71/vanitas/internal/ui/editor"
 	"github.com/allanmedeiros71/vanitas/internal/ui/querytab"
 )
 
@@ -193,6 +194,26 @@ func TestReconnectingToTheSameKeySavesBeforeItRestores(t *testing.T) {
 	m = send(m, connectResultMsg{target: tabTarget("st-same", ""), name: "st-same", conn: c, info: c.ServerInfo()})
 	if text, _ := m.EditorText(); text != "select 'typed before the reconnect'" {
 		t.Fatalf("restored %q", text)
+	}
+}
+
+func TestRestoredTabsStartInNormalEmptyOnesToo(t *testing.T) {
+	t.Parallel()
+	m := queryModel(t, "st-vim")
+	m = paste(m, "select 1")
+	m, _ = edit(m, ctrlKey('t'))
+	c, err := db.Open(context.Background(), db.Config{Driver: "faketab", Name: "st-vim", Database: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = send(m, connectResultMsg{target: tabTarget("st-vim", ""), name: "st-vim", conn: c, info: c.ServerInfo()})
+	if len(m.tabs) != 2 {
+		t.Fatalf("restored %d tabs", len(m.tabs))
+	}
+	for i, tab := range m.tabs {
+		if got := tab.q.Editor().Mode(); got != editor.ModeNormal {
+			t.Errorf("restored tab %d in %v", i, got)
+		}
 	}
 }
 

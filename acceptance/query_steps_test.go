@@ -37,6 +37,70 @@ func registerQuerySteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	sc.Step(`^the explorer did not load any node$`, w.explorerLoadedNothing)
 	sc.Step(`^the file `+text+` in the configuration directory has mode (0\d+)$`, w.configFileMode)
 	sc.Step(`^the file `+text+` in the configuration directory contains `+text+`$`, w.configFileContains)
+	sc.Step(`^a query tab in NORMAL mode holding:$`, func(doc *godog.DocString) error { return w.normalTabHolding(doc.Content) })
+	sc.Step(`^I press the keys "([^"]*)"$`, w.pressKeys)
+	sc.Step(`^I press the keys "([^"]*)" measuring each keystroke$`, w.pressKeysMeasured)
+	sc.Step(`(?s)^the editor text is "(.*)"$`, func(t string) error {
+		return w.editorTextIs(strings.ReplaceAll(unescape(t), `\n`, "\n"))
+	})
+	sc.Step(`^the editor text is:$`, func(doc *godog.DocString) error { return w.editorTextIs(doc.Content) })
+	sc.Step(`^the help lists "([^"]*)" with "([^"]*)"$`, w.openHelpLists)
+}
+
+// normalTabHolding opens a query tab holding doc, in NORMAL mode, connecting first when needed.
+func (w *tuiWorld) normalTabHolding(doc string) error {
+	if !w.started {
+		if err := w.startPath("seed.db"); err != nil {
+			return err
+		}
+		if err := w.finish(); err != nil {
+			return err
+		}
+	}
+	if err := w.press("ctrl+t"); err != nil {
+		return err
+	}
+	if err := w.pasteInEditor(doc); err != nil {
+		return err
+	}
+	return w.press("esc")
+}
+
+func (w *tuiWorld) pressKeys(keys string) error {
+	for _, k := range strings.Fields(keys) {
+		if err := w.press(k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *tuiWorld) pressKeysMeasured(keys string) error {
+	for _, s := range strings.Fields(keys) {
+		k, err := parseKey(s)
+		if err != nil {
+			return err
+		}
+		if err := w.measureKey(k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *tuiWorld) editorTextIs(want string) error {
+	got, ok := w.model.EditorText()
+	if !ok || got != want {
+		return fmt.Errorf("the editor text is %q (query tab: %v), want %q:\n%s", got, ok, want, w.screen())
+	}
+	return nil
+}
+
+func (w *tuiWorld) openHelpLists(k, desc string) error {
+	if lines := w.model.HelpLines(); !slices.Contains(lines, k+"  "+desc) {
+		return fmt.Errorf("the help rows %q lack %q:\n%s", lines, k+"  "+desc, w.screen())
+	}
+	return nil
 }
 
 func (w *tuiWorld) quickSearchLines() ([]string, error) {

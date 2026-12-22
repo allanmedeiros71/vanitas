@@ -129,6 +129,9 @@ func (m Model) tabTitles() []string {
 // onTableMsg routes the messages of the table tabs: opening, their reads, their status and what
 // their grid asks for; any other message is the explorer's.
 func (m Model) onTableMsg(msg tea.Msg) (Model, tea.Cmd) {
+	if next, cmd, ok := m.onToolMsg(msg); ok {
+		return next, cmd
+	}
 	switch msg := msg.(type) {
 	case explorer.OpenMsg:
 		return m.onOpen(msg)
@@ -377,9 +380,19 @@ func (m Model) tabBar(width int) string {
 	return fitLine(b.String(), width)
 }
 
-// tabStatus is the status bar with an active tab: the short message, then the tab's segments.
+// tabStatus is the status bar with an active tab: the vim mode of a focused editor, the short
+// message, then the tab's segments. While a search pattern is typed it is the whole text.
 func (m Model) tabStatus() string {
 	var parts []string
+	// a modal owns the keyboard: the editor behind it is not focused
+	if q, _, ok := m.activeQuery(); ok && m.focus == panelEditor && m.overlay != overlayModal {
+		if pattern, searching := q.Editor().Searching(); searching {
+			return "/" + pattern + "▏"
+		}
+		if mode := q.Editor().Mode().String(); mode != "" {
+			parts = append(parts, mode)
+		}
+	}
 	if m.status != "" {
 		parts = append(parts, m.status)
 	}
