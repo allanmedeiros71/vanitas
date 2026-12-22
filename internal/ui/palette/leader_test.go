@@ -37,6 +37,7 @@ func TestLeaderLines(t *testing.T) {
 	want := []string{
 		"Menu", "c  switch connection", "x  disconnect", "n  new query tab", "a  run buffer",
 		"z  cancel query", "h  history", "p  quick search", "m  maximize panel",
+		"f  format SQL", "E  external editor", "o  open file", "w  save file",
 		"e  toggle explorer", "t  switch theme", "q  quit", "esc  close",
 	}
 	if !slices.Equal(got, want) {
