@@ -10,6 +10,7 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
 	"github.com/allanmedeiros71/vanitas/internal/ui/palette"
+	"github.com/allanmedeiros71/vanitas/internal/ui/querytab"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
@@ -40,13 +41,16 @@ var globalHandlers = map[string]handler{
 		m.focus = panelExplorer
 		return m, nil
 	},
-	actFocusEditor: func(m Model) (Model, tea.Cmd) { m.focus = m.mainPanel(); return m, nil },
-	actFocusGrid:   func(m Model) (Model, tea.Cmd) { m.focus = panelResults; return m, nil },
+	actFocusEditor: func(m Model) (Model, tea.Cmd) { return m.focusPanel(m.mainPanel()), nil },
+	actFocusGrid:   func(m Model) (Model, tea.Cmd) { return m.focusPanel(panelResults), nil },
 	actNextPanel:   func(m Model) (Model, tea.Cmd) { return m.cycle(1), nil },
 	actPrevPanel:   func(m Model) (Model, tea.Cmd) { return m.cycle(-1), nil },
 	actHelp:        func(m Model) (Model, tea.Cmd) { return m.openHelp(), nil },
 	actLeader:      func(m Model) (Model, tea.Cmd) { return m.openLeader(), nil },
 	actQuit:        func(m Model) (Model, tea.Cmd) { return m, tea.Quit },
+	actNewQueryTab: queryHandler(actNewQueryTab),
+	actHistory:     queryHandler(actHistory),
+	actQuickSearch: queryHandler(actQuickSearch),
 }
 
 // leaderHandlers maps a leader action id to what it does.
@@ -56,6 +60,12 @@ var leaderHandlers = map[string]handler{
 	actToggleExplorer:   func(m Model) (Model, tea.Cmd) { return m.toggleExplorer(), nil },
 	actSwitchTheme:      Model.switchTheme,
 	actQuit:             func(m Model) (Model, tea.Cmd) { return m, tea.Quit },
+	actNewQueryTab:      queryHandler(actNewQueryTab),
+	actRunBuffer:        queryHandler(actRunBuffer),
+	actCancelQuery:      queryHandler(actCancelQuery),
+	actHistory:          queryHandler(actHistory),
+	actQuickSearch:      queryHandler(actQuickSearch),
+	actMaximize:         queryHandler(actMaximize),
 }
 
 func (m Model) registry() *keymap.Registry {
@@ -68,6 +78,9 @@ func (m Model) registry() *keymap.Registry {
 func (m Model) focusScope() keymap.Scope {
 	switch m.focus {
 	case panelEditor:
+		if _, _, ok := m.activeQuery(); ok {
+			return keymap.ScopeEditorInsert
+		}
 		return keymap.ScopeEditorNormal
 	case panelResults:
 		return keymap.ScopeGrid
@@ -97,6 +110,8 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.confirm, cmd = m.confirm.Update(msg)
 		return m, cmd
+	case m.overlay == overlayModal:
+		return m.modalUpdate(msg)
 	case m.formOpen:
 		return m.formKey(msg)
 	case m.pickerOpen:
@@ -105,7 +120,17 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.explorer, cmd = m.explorer.Update(msg)
 		return m, cmd
-	case m.focus == panelResults && m.hasTab():
+	}
+	return m.mainKey(msg)
+}
+
+// mainKey routes a key of the main area: the editor of a query tab, the tabs, or the focused scope
+// then global.
+func (m Model) mainKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case m.focus == panelEditor && m.activeQueryOK():
+		return m.editorKey(msg)
+	case m.focus == panelResults && len(m.tabs) > 0:
 		return m.tabKey(msg)
 	}
 	return m.dispatch(msg, []keymap.Scope{m.focusScope(), keymap.ScopeGlobal}, globalHandlers)
@@ -132,15 +157,23 @@ func (m Model) runLeader(action string) (tea.Model, tea.Cmd) {
 
 // visible lists the panels that can take focus, in cycle order.
 func (m Model) visible() []panel {
-	switch {
-	case m.hasTab() && m.explorerHidden:
-		return []panel{panelResults}
-	case m.hasTab():
-		return []panel{panelExplorer, panelResults}
-	case m.explorerHidden:
-		return []panel{panelEditor, panelResults}
+	var out []panel
+	if !m.explorerHidden {
+		out = append(out, panelExplorer)
 	}
-	return []panel{panelExplorer, panelEditor, panelResults}
+	if q, _, ok := m.activeQuery(); ok {
+		switch q.Maximized() {
+		case querytab.PaneEditor:
+			return append(out, panelEditor)
+		case querytab.PaneResults:
+			return append(out, panelResults)
+		}
+		return append(out, panelEditor, panelResults)
+	}
+	if m.hasTab() {
+		return append(out, panelResults)
+	}
+	return append(out, panelEditor, panelResults)
 }
 
 func (m Model) cycle(step int) Model {
@@ -158,7 +191,7 @@ func (m Model) cycle(step int) Model {
 func (m Model) toggleExplorer() Model {
 	m.explorerHidden = !m.explorerHidden
 	if m.explorerHidden && m.focus == panelExplorer {
-		m.focus = m.mainPanel()
+		m = m.focusPanel(m.mainPanel())
 	}
 	return m
 }
@@ -191,6 +224,8 @@ func (m Model) openHelp() Model {
 		scope, title = keymap.ScopeConnPicker, "Connections"
 	case m.focus == panelResults && m.hasTab():
 		title, sections = m.tableHelp(reg)
+	case m.focus != panelExplorer && m.activeQueryOK():
+		sections = m.queryHelp(reg)
 	}
 	if sections == nil {
 		if own := reg.Bindings(scope); len(own) > 0 {

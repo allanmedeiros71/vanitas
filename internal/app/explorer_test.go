@@ -28,7 +28,7 @@ func TestExplorerShowsTheTreeAndTakesItsKeys(t *testing.T) {
 
 func TestExplorerFooterComesFromTheRegistry(t *testing.T) {
 	t.Parallel()
-	const want = "enter open  l/h expand/collapse  / filter  R reload  ␣ menu  ? help"
+	const want = "enter open  s select  i insert  / filter  R reload  ␣ menu  ? help"
 	m := started(t, target("ex-foot", "up", "app"))
 	if got := strings.TrimRight(ansi.Strip(m.footer()), " "); got != want {
 		t.Fatalf("footer %q, want %q", got, want)

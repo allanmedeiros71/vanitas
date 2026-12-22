@@ -34,11 +34,15 @@ type tuiWorld struct {
 	lastPress time.Duration   // wall time of the last "I press" (the harness runs commands inside it)
 	keystroke []time.Duration // wall time of each keystroke of "measuring each keystroke"
 	clip      *fakeClipboard  // the fake system clipboard, nil when the scenario has none
+
+	pressStart   time.Time // start of the last "I press"
+	baseSessions int       // query sessions open when the scenario started
 }
 
 // press records how long the key took, commands included.
 func (w *tuiWorld) press(s string) error {
 	start := time.Now()
+	w.pressStart = start
 	err := w.sessionWorld.press(s)
 	w.lastPress = time.Since(start)
 	return err
@@ -79,12 +83,20 @@ func (w *tuiWorld) bigDatabase(file string, count int, first, _ string) error {
 func (w *tuiWorld) typeMeasured(s string) error {
 	w.keystroke = nil
 	for _, r := range s {
+		// the time is the update and the render; the command it returns (the debounced save of
+		// the buffer waits a second) is run after the measure, as the program runs it in background
 		start := time.Now()
-		if err := w.send(tea.KeyPressMsg{Code: r, Text: string(r)}); err != nil {
-			return err
+		next, cmd := w.model.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		m, ok := next.(app.Model)
+		if !ok {
+			return fmt.Errorf("model type %T", next)
 		}
+		w.model = m
 		_ = w.screen()
 		w.keystroke = append(w.keystroke, time.Since(start))
+		if err := w.run(cmd); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -159,6 +171,9 @@ func (w *tuiWorld) explorerFinishes() error {
 	if err := w.finish(); err != nil {
 		return err
 	}
+	if err := w.settle(); err != nil { // loads parked in background (scenarios with asyncAfter)
+		return err
+	}
 	for _, line := range w.explorerLines() {
 		if strings.Contains(line, "Loading") {
 			return fmt.Errorf("the explorer is still loading:\n%s", w.screen())
@@ -189,7 +204,8 @@ func (w *tuiWorld) otherProgramCreates(table, file string) error {
 		return err
 	}
 	defer func() { _ = sdb.Close() }()
-	_, err = sdb.Exec("CREATE TABLE " + table + " (id INTEGER PRIMARY KEY)")
+	quoted := `"` + strings.ReplaceAll(table, `"`, `""`) + `"` // a name like "we ird" needs it
+	_, err = sdb.Exec("CREATE TABLE " + quoted + " (id INTEGER PRIMARY KEY)")
 	return err
 }
 
@@ -323,6 +339,9 @@ func (w *tuiWorld) mainAreaLoading() bool {
 
 func (w *tuiWorld) tableTabFinishes() error {
 	if err := w.finish(); err != nil {
+		return err
+	}
+	if err := w.settle(); err != nil {
 		return err
 	}
 	if w.mainAreaLoading() {
@@ -540,6 +559,7 @@ func (w *tuiWorld) startPath(file string) error {
 	}
 	w.opts, w.closeLogs = opts, closeLogs
 	w.model = app.New(opts)
+	w.closed = false
 	w.started = true
 	if err := w.send(tea.WindowSizeMsg{Width: w.width, Height: w.height}); err != nil {
 		return err

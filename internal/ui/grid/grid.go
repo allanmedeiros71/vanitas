@@ -134,6 +134,22 @@ func (m Model) SetData(cols []db.Column, rows [][]db.Value) Model {
 	return m
 }
 
+// AppendRows adds rows after the loaded ones, as a streaming result delivers them. Columns,
+// widths, the current cell and the scroll offsets stay; the find text is applied to the new rows.
+func (m Model) AppendRows(rows [][]db.Value) Model {
+	m.rows = slices.Concat(m.rows, rows)
+	if m.find.text == "" {
+		m.shown = allRows(len(m.rows))
+	} else {
+		m.shown = m.matching(m.find.text)
+	}
+	m.row = min(m.row, max(len(m.shown)-1, 0))
+	return m
+}
+
+// AtLastRow reports whether the cursor is on the last shown row; false when there is none.
+func (m Model) AtLastRow() bool { return len(m.shown) > 0 && m.row == len(m.shown)-1 }
+
 func allRows(n int) []int {
 	out := make([]int, n)
 	for i := range out {

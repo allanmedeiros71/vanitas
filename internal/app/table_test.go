@@ -430,7 +430,7 @@ func TestUnknownTabMessagesAndDriversAreDropped(t *testing.T) {
 	if snap, _ := m.GridSnapshot(); len(snap.Rows) != 5 {
 		t.Error("a message of an unknown tab changed the grid")
 	}
-	if _, ok := New(testOptions(t, "vanitas")).GridSnapshot(); ok {
+	if _, ok := newTestModel(t, testOptions(t, "vanitas")).GridSnapshot(); ok {
 		t.Error("a model without tabs has a grid")
 	}
 	var none Model

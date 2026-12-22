@@ -1,14 +1,18 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/allanmedeiros71/vanitas/internal/config"
 	"github.com/allanmedeiros71/vanitas/internal/conn"
+	"github.com/allanmedeiros71/vanitas/internal/state"
 )
 
 // loadStore opens the connections file; its warnings go to stderr.
@@ -115,8 +119,40 @@ func newConnRemoveCommand() *cobra.Command {
 			if warning != "" {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warning)
 			}
+			forgetState(cmd, args[0])
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), "removed", args[0])
 			return err
 		},
 	}
+}
+
+// forgetState deletes the buffers and the history of a removed connection (D-52). It never
+// creates state.db, and a failure is only reported: the connection is already gone.
+func forgetState(cmd *cobra.Command, name string) {
+	paths, err := config.ResolvePaths()
+	if err == nil {
+		if _, err = os.Stat(paths.State); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+	}
+	if err == nil {
+		err = forgetIn(cmd.Context(), paths.State, name)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "could not delete the history of %s: %v\n", name, err)
+	}
+}
+
+func forgetIn(ctx context.Context, path, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	s, err := state.Open(ctx, path)
+	if err != nil {
+		return err
+	}
+	err = s.ForgetConnection(ctx, name)
+	if cerr := s.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }

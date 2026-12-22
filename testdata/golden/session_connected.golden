@@ -37,4 +37,4 @@ vanitas ─ conn: notes ─ db: seed.db
 │                            ││                                                                                        │
 ╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
 connected to notes · SQLite <version>                                                                                   
-enter open  l/h expand/collapse  / filter  R reload  ␣ menu  ? help                                                     
+enter open  s select  i insert  / filter  R reload  ␣ menu  ? help                                                      

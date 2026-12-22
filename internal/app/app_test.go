@@ -34,6 +34,16 @@ func testOptions(t *testing.T, themeName string) Options {
 	}
 }
 
+// newTestModel builds the model and closes its state.db store when the test ends:
+// Windows cannot remove a temp dir while the SQLite file is still open. The holder
+// is shared by every copy of the model, so closing it once is enough.
+func newTestModel(t *testing.T, opts Options) Model {
+	t.Helper()
+	m := New(opts)
+	t.Cleanup(func() { m.state.close() })
+	return m
+}
+
 // send feeds msgs to m and runs the commands they return, as a program would.
 func send(m Model, msgs ...tea.Msg) Model {
 	for _, msg := range msgs {
@@ -93,7 +103,7 @@ func TestLayoutFillsWindow(t *testing.T) {
 	t.Parallel()
 	for _, sz := range [][2]int{{80, 24}, {120, 40}, {200, 60}} {
 		for _, hidden := range []bool{false, true} {
-			m := sized(New(testOptions(t, "vanitas")), sz[0], sz[1])
+			m := sized(newTestModel(t, testOptions(t, "vanitas")), sz[0], sz[1])
 			if hidden {
 				m = presses(m, "space", "e")
 			}
@@ -121,7 +131,7 @@ func TestLayoutGeometry(t *testing.T) {
 
 func TestStartupScreen(t *testing.T) {
 	t.Parallel()
-	m := sized(New(testOptions(t, "vanitas")), 120, 40)
+	m := sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40)
 	s := screen(m)
 	for _, want := range []string{
 		"vanitas ─ no connection", "Explorer", "Editor", "Results", "No tabs open",
@@ -138,7 +148,7 @@ func TestStartupScreen(t *testing.T) {
 
 func TestFocusKeys(t *testing.T) {
 	t.Parallel()
-	m := sized(New(testOptions(t, "vanitas")), 120, 40)
+	m := sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40)
 	for key, want := range map[string]string{"alt+3": "Results", "alt+2": "Editor", "alt+1": "Explorer"} {
 		if got := presses(m, key).Focused(); got != want {
 			t.Errorf("%s: focused %q, want %q", key, got, want)
@@ -154,7 +164,7 @@ func TestFocusKeys(t *testing.T) {
 
 func TestCycleSkipsHiddenExplorer(t *testing.T) {
 	t.Parallel()
-	m := presses(sized(New(testOptions(t, "vanitas")), 120, 40), "space", "e")
+	m := presses(sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40), "space", "e")
 	if m.Focused() != "Editor" {
 		t.Fatalf("hiding moves focus to Editor, got %q", m.Focused())
 	}
@@ -175,7 +185,7 @@ func TestCycleSkipsHiddenExplorer(t *testing.T) {
 
 func TestHideExplorerKeepsOtherFocus(t *testing.T) {
 	t.Parallel()
-	m := presses(sized(New(testOptions(t, "vanitas")), 120, 40), "alt+3", "space", "e")
+	m := presses(sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40), "alt+3", "space", "e")
 	if m.Focused() != "Results" {
 		t.Fatalf("focused %q", m.Focused())
 	}
@@ -183,7 +193,7 @@ func TestHideExplorerKeepsOtherFocus(t *testing.T) {
 
 func TestHelpModal(t *testing.T) {
 	t.Parallel()
-	m := presses(sized(New(testOptions(t, "vanitas")), 120, 40), "alt+3", "?")
+	m := presses(sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40), "alt+3", "?")
 	s := screen(m)
 	if !strings.Contains(s, "Help — Results") || !strings.Contains(s, "Global") {
 		t.Fatalf("help not shown:\n%s", s)
@@ -196,7 +206,7 @@ func TestHelpModal(t *testing.T) {
 
 func TestLeaderPopupCapturesKeys(t *testing.T) {
 	t.Parallel()
-	m := presses(sized(New(testOptions(t, "vanitas")), 120, 40), "space")
+	m := presses(sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40), "space")
 	if s := screen(m); !strings.Contains(s, "Menu") || !strings.Contains(s, "toggle explorer") {
 		t.Fatalf("leader missing:\n%s", s)
 	}
@@ -215,7 +225,7 @@ func TestLeaderPopupCapturesKeys(t *testing.T) {
 
 func TestQuitKeys(t *testing.T) {
 	t.Parallel()
-	m := sized(New(testOptions(t, "vanitas")), 120, 40)
+	m := sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40)
 	_, cmd := m.Update(press("ctrl+q"))
 	if cmd == nil || cmd() != tea.Msg(tea.QuitMsg{}) {
 		t.Fatal("ctrl+q does not quit")
@@ -236,7 +246,7 @@ func TestQuitKeys(t *testing.T) {
 func TestSwitchThemeWraps(t *testing.T) {
 	t.Parallel()
 	opts := testOptions(t, "dracula")
-	m := presses(sized(New(opts), 120, 40), "space", "t")
+	m := presses(sized(newTestModel(t, opts), 120, 40), "space", "t")
 	if !strings.Contains(screen(m), "theme: vanitas") {
 		t.Fatalf("status lacks theme: vanitas")
 	}
@@ -254,7 +264,7 @@ func TestSwitchThemeSaveFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts.Paths.Settings = filepath.Join(blocker, "settings.toml")
-	m := presses(sized(New(opts), 120, 40), "space", "t")
+	m := presses(sized(newTestModel(t, opts), 120, 40), "space", "t")
 	if s := screen(m); !strings.Contains(s, "could not save settings:") {
 		t.Fatalf("status lacks save error:\n%s", s)
 	}
@@ -267,11 +277,11 @@ func TestWarningsInStatusBar(t *testing.T) {
 	t.Parallel()
 	opts := testOptions(t, "vanitas")
 	opts.Warnings = []string{"first", "second"}
-	if s := screen(sized(New(opts), 120, 40)); !strings.Contains(s, "first · second") {
+	if s := screen(sized(newTestModel(t, opts), 120, 40)); !strings.Contains(s, "first · second") {
 		t.Fatal("warnings not joined")
 	}
 	opts.Warnings = []string{strings.Repeat("w", 200)}
-	lines := strings.Split(screen(sized(New(opts), 120, 40)), "\n")
+	lines := strings.Split(screen(sized(newTestModel(t, opts), 120, 40)), "\n")
 	if st := lines[len(lines)-2]; !strings.Contains(st, "…") || lipgloss.Width(st) != 120 {
 		t.Fatalf("status not truncated to the width: %q", st)
 	}
@@ -279,7 +289,7 @@ func TestWarningsInStatusBar(t *testing.T) {
 
 func TestTooSmallAndRestore(t *testing.T) {
 	t.Parallel()
-	m := presses(sized(New(testOptions(t, "vanitas")), 120, 40), "alt+3", "?")
+	m := presses(sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40), "alt+3", "?")
 	m = sized(m, 70, 20)
 	s := screen(m)
 	if !strings.Contains(s, "Terminal too small: 70x20 (minimum 80x24)") || strings.Contains(s, "Explorer") {
@@ -296,7 +306,7 @@ func TestTooSmallAndRestore(t *testing.T) {
 	if s := screen(m); !strings.Contains(s, "Help — Results") {
 		t.Fatalf("help modal not restored:\n%s", s)
 	}
-	if h := sized(New(testOptions(t, "vanitas")), 80, 23); !strings.Contains(screen(h), "80x23") {
+	if h := sized(newTestModel(t, testOptions(t, "vanitas")), 80, 23); !strings.Contains(screen(h), "80x23") {
 		t.Fatal("height below 24 must warn")
 	}
 }
@@ -325,7 +335,7 @@ func TestUserKeymapOverride(t *testing.T) {
 	t.Parallel()
 	opts := testOptions(t, "vanitas")
 	opts.Registry.Apply(keymap.Overrides{keymap.ScopeGlobal: {"help": {"f1"}}})
-	m := sized(New(opts), 120, 40)
+	m := sized(newTestModel(t, opts), 120, 40)
 	if !strings.Contains(screen(m), "f1 help") {
 		t.Fatal("footer lacks f1 help")
 	}
@@ -337,7 +347,7 @@ func TestUserKeymapOverride(t *testing.T) {
 
 func TestProgramQuitsWithCtrlQ(t *testing.T) {
 	t.Parallel()
-	tm := teatest.NewTestModel(t, New(testOptions(t, "vanitas")),
+	tm := teatest.NewTestModel(t, newTestModel(t, testOptions(t, "vanitas")),
 		teatest.WithInitialTermSize(120, 40),
 		teatest.WithProgramOptions(tea.WithColorProfile(colorprofile.Ascii)))
 	tm.Send(press("space"))

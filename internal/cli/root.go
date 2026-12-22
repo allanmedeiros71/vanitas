@@ -5,6 +5,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
@@ -63,6 +65,28 @@ func execute(info BuildInfo, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// quitter is what quitOnHangup stops: the running program.
+type quitter interface{ Quit() }
+
+// quitOnHangup quits p when the terminal closes (SIGHUP), the way ctrl+q does, so Close flushes
+// the query buffers. The returned function stops watching.
+func quitOnHangup(p quitter) (stop func()) {
+	hup := make(chan os.Signal, 1)
+	done := make(chan struct{})
+	signal.Notify(hup, syscall.SIGHUP)
+	go func() {
+		select {
+		case <-hup:
+			p.Quit()
+		case <-done:
+		}
+	}()
+	return func() {
+		signal.Stop(hup)
+		close(done)
+	}
+}
+
 // runTUI loads the startup state and runs the app until it quits.
 func runTUI(sa startArgs) error {
 	opts, closeLog, err := startup(sa)
@@ -70,7 +94,10 @@ func runTUI(sa startArgs) error {
 		return err
 	}
 	defer closeLog()
-	final, err := tea.NewProgram(app.New(opts)).Run()
+	p := tea.NewProgram(app.New(opts))
+	stop := quitOnHangup(p)
+	final, err := p.Run()
+	stop()
 	if m, ok := final.(app.Model); ok {
 		if cerr := m.Close(); cerr != nil {
 			slog.Debug("close connection", "err", cerr)

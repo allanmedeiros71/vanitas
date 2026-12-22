@@ -20,7 +20,6 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/ui/palette"
 	"github.com/allanmedeiros71/vanitas/internal/ui/prompt"
 	"github.com/allanmedeiros71/vanitas/internal/ui/safe"
-	"github.com/allanmedeiros71/vanitas/internal/ui/tabletab"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
@@ -63,6 +62,7 @@ const (
 	overlayLeader
 	overlayPrompt
 	overlayConfirm
+	overlayModal
 )
 
 type statusKind int
@@ -93,19 +93,26 @@ type Model struct {
 	picker         connpicker.Model
 	pickerOpen     bool // the picker replaces the body; overlays still open over it
 	confirm        confirm.Model
-	deleting       string // the connection the delete confirmation is for
+	deleting       string      // the connection the delete confirmation is for
+	confirming     confirmKind // the question the confirm dialog asks
 	form           connpicker.Form
 	formOpen       bool // the connection form replaces the picker
 	explorer       explorer.Model
 	explorerGen    int // generation of the current explorer; messages of another are ignored
-	tabs           []tabletab.Model
+	tabs           []workTab
+	driver         string // the driver name of the open connection
+	modal          modal  // the open modal overlay, when overlay is overlayModal
+	modalFocus     panel  // the focus to restore when the modal closes
 	activeTab      int
 	nextTabID      int
+	state          *stateHolder // state.db, shared by the copies of the model
+	stateKey       string       // the open connection's key in state.db, "" without one
+	persistGen     int          // generation of the pending debounced save
 }
 
 // New builds the root model from loaded options.
 func New(opts Options) Model {
-	m := Model{opts: opts, st: theme.NewStyles(opts.Theme, opts.NoColor)}
+	m := Model{opts: opts, st: theme.NewStyles(opts.Theme, opts.NoColor), state: &stateHolder{path: opts.Paths.State}}
 	switch {
 	case len(opts.Warnings) > 0:
 		m.status = strings.Join(opts.Warnings, " · ")
@@ -122,8 +129,18 @@ func New(opts Options) Model {
 // Focused names the focused panel: Explorer, Editor or Results.
 func (m Model) Focused() string { return panelNames[m.focus] }
 
-// Update implements tea.Model.
+// Update implements tea.Model: the update, then the saving and restoring of the query tabs.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd, ok := m.onHistoryMsg(msg)
+	if !ok {
+		var n tea.Model
+		n, cmd = m.update(msg)
+		next = n.(Model)
+	}
+	return next.afterUpdate(m, msg, cmd)
+}
+
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -147,17 +164,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		connpicker.FormCancelledMsg, connSavedMsg:
 		return m.onPickerMsg(msg)
 	case tea.PasteMsg:
-		if m.formOpen {
-			var cmd tea.Cmd
-			m.form, cmd = m.form.Update(msg)
-			return m, cmd
-		}
+		return m.onPaste(msg)
 	case confirm.YesMsg, confirm.NoMsg:
 		return m.onConfirm(msg)
 	case testResultMsg:
 		m = m.onTested(msg)
 	case deletedMsg:
-		m = m.onDeleted(msg)
+		return m.onDeleted(msg)
 	default:
 		// the table tabs' messages, then the explorer's own (loads, ticks); anything else is ignored
 		return m.onTableMsg(msg)
@@ -205,7 +218,7 @@ func (m Model) statusBar() string {
 	}
 	// a driver error may span several lines; the status bar is one line
 	text := m.status
-	if m.hasTab() {
+	if m.hasTab() || m.activeQueryOK() {
 		text = m.tabStatus()
 	}
 	oneLine := safe.Text(strings.Join(strings.Fields(text), " "))
@@ -223,6 +236,8 @@ func (m Model) footer() string {
 		scopes = []keymap.Scope{keymap.ScopeLeader}
 	case m.overlay == overlayPrompt:
 		scopes = []keymap.Scope{keymap.ScopePrompt}
+	case m.overlay == overlayModal:
+		scopes = []keymap.Scope{m.modal.Scope()}
 	case m.overlay == overlayConfirm:
 		return help.RenderFooter(confirmFooter(reg.Bindings(keymap.ScopeConfirm)), m.width, m.st)
 	case m.formOpen:
