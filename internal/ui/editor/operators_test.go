@@ -270,7 +270,18 @@ func TestPaste(t *testing.T) {
 func TestPasteCountIsCapped(t *testing.T) {
 	t.Parallel()
 	for _, lines := range []bool{false, true} {
+		// two copies fill the cap exactly. This comes first and is fatal: without a working cap
+		// the paste below would take about 9 GB
+		half := maxPaste / 2
+		if lines {
+			half-- // the line break of each copy counts
+		}
 		m := normalAt(t, "", 1, 1)
+		*m.reg = Register{Text: strings.Repeat("a", half), Lines: lines}
+		if n := strings.Count(keys(m, "3 p").Text(), "a"); n != 2*half {
+			t.Fatalf("lines %v: 3p of half the cap inserted %d bytes, want %d", lines, n, 2*half)
+		}
+		m = normalAt(t, "", 1, 1)
 		*m.reg = Register{Text: strings.Repeat("a", 1023), Lines: lines}
 		start := time.Now()
 		got := keys(m, "1 0 0 0 0 0 0 p")
