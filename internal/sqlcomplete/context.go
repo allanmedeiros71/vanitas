@@ -46,13 +46,18 @@ func At(sql, dialect string, offset int) (Context, bool) {
 	s := statement{sql: text}
 	k := -1 // the token that holds or ends right before the cursor
 	for _, t := range sqlparse.Tokens(text, dialect) {
+		// Comments are left out: the lookups below go by adjacent token. One right before the
+		// cursor stops the completion.
+		if t.Kind == sqlparse.TokenComment {
+			if t.Start < cursor {
+				k = -1
+			}
+			continue
+		}
 		if t.Start < cursor {
 			k = len(s.toks)
 		}
-		// A comment is kept only when the cursor follows it, so that it stops the completion.
-		if t.Kind != sqlparse.TokenComment || k == len(s.toks) {
-			s.toks = append(s.toks, t)
-		}
+		s.toks = append(s.toks, t)
 	}
 	if k < 0 {
 		return Context{}, false

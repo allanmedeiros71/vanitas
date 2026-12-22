@@ -75,6 +75,7 @@ func TestAtPrefixAndQualifier(t *testing.T) {
 	}{
 		{"SELECT 'a' se|", "sqlite", "se", 11, nil},
 		{"SELECT /* x */ se|", "sqlite", "se", 15, nil},
+		{"SELECT u./* x */na|", "sqlite", "na", 16, []string{"u"}},
 		{"SELECT se|lect", "sqlite", "se", 7, nil},
 		{"se|", "sqlite", "se", 0, nil},
 		{"SELECT 1; SELECT ab|", "sqlite", "ab", 17, nil},
@@ -109,6 +110,8 @@ func TestAtTables(t *testing.T) {
 	for marked, want := range map[string]bool{
 		"SELECT * FROM us|":                                   true,
 		"SELECT * from public.us|":                            true,
+		"SELECT * FROM /* x */ us|":                           true,
+		"SELECT * FROM users u, -- x\nor|":                    true,
 		"SELECT * FROM users u JOIN te|":                      true,
 		"SELECT * FROM users u LEFT JOIN te|":                 true,
 		"UPDATE te|":                                          true,
@@ -170,6 +173,10 @@ func TestAtRefs(t *testing.T) {
 		"DELETE FROM t WHERE x|":                                {ref("t", "")},
 		"INSERT INTO t VALUES (1) ON CONFLICT DO UPDATE SET x|": {ref("t", "")},
 		"SELECT 1; SELECT x| ; SELECT * FROM users u":           nil,
+		// Comments do not separate a table from its clause, its alias or the next table.
+		"SELECT * FROM users /* x */ u WHERE u.|":           {ref("users", "u")},
+		"SELECT * FROM users u, -- x\norders o WHERE o.|":   {ref("users", "u"), ref("orders", "o")},
+		"SELECT x| /* x */ FROM /* x */ s./* x */t -- x\na": {qualified("s", "t", "a")},
 		// Nearest first, never from a sibling subquery.
 		"SELECT * FROM a WHERE (SELECT x| FROM b) = (SELECT 1 FROM c)": {ref("b", ""), ref("a", "")},
 		"SELECT x| FROM a WHERE id IN (SELECT id FROM b)":              {ref("a", "")},
@@ -189,6 +196,8 @@ func TestAtCTEs(t *testing.T) {
 		"with recursive a(x, y) as (select 1), \"B\" AS (SELECT 2) se|":                  {"a", "B"},
 		"WITH a AS MATERIALIZED (SELECT 1), b AS NOT MATERIALIZED (SELECT 2), c AS (se|": {"a", "b", "c"},
 		"WITH a AS (SELECT 1) SELECT x, y AS (z|":                                        {"a"},
+		"-- note\nWITH a AS (SELECT 1) SELECT * FROM a|":                                 {"a"},
+		"WITH a /* x */ AS (SELECT 1), /* x */ b AS (se|":                                {"a", "b"},
 		"WITH a b|":             nil,
 		"WITH a AS x, b se|":    {"a"},
 		"SELECT a AS (se|":      nil,
