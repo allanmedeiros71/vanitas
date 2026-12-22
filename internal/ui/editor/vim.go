@@ -50,27 +50,35 @@ func (m Model) SetMode(mode Mode) Model {
 		return m
 	}
 	m = m.DropPending()
+	if mode != m.mode {
+		m.newGroup()
+	}
 	m.mode = mode
 	m.hasSel, m.wantSet, m.canMerge = false, false, false
 	if m.command() {
 		m.cur = m.rest(m.cur)
 	}
+	m.anchor = m.cur
 	return m
 }
 
-// AwaitsKey reports whether a key prefix or a find is waiting for its next key.
-func (m Model) AwaitsKey() bool { return m.prefix != "" || m.find != "" }
+// AwaitsKey reports whether a key prefix, a find, an operator or the search prompt is waiting
+// for its next key.
+func (m Model) AwaitsKey() bool {
+	return m.prefix != "" || m.find != "" || m.op != "" || m.searching
+}
 
-// DropPending forgets the count, the prefix and the find; the mode and a selection stay.
+// DropPending forgets the count, the prefix, the find, the operator and the search prompt; the
+// mode and a selection stay.
 func (m Model) DropPending() Model {
 	m.count, m.prefix, m.find = 0, "", ""
+	m.op, m.opCount = "", 0
+	m.closeSearch()
 	return m
 }
 
 // command reports whether keys are commands (NORMAL and the VISUAL modes), not text.
-func (m Model) command() bool {
-	return m.mode == ModeNormal || m.mode == ModeVisual || m.mode == ModeVisualLine
-}
+func (m Model) command() bool { return m.mode == ModeNormal || m.visual() }
 
 // lastCol is the last column the cursor rests on in command modes.
 func (m Model) lastCol(line int) int { return max(m.buf.lineLen(line)-1, 0) }
@@ -101,6 +109,10 @@ func (m Model) isPrefix(keys string) bool {
 // capturesCommand is Captures in the command modes: every key without a modifier and every bound
 // key, except those of the app while nothing is pending.
 func (m Model) capturesCommand(k tea.KeyPressMsg) bool {
+	if m.searching {
+		_, prompt := m.promptAction(k)
+		return prompt || !modified(k)
+	}
 	if id, ok := m.match(k.String()); ok {
 		return !appActions[id] || m.AwaitsKey()
 	}
@@ -111,13 +123,15 @@ func (m Model) capturesCommand(k tea.KeyPressMsg) bool {
 func (m *Model) commandKey(k tea.KeyPressMsg) {
 	s := k.String()
 	switch {
+	case m.searching:
+		m.searchKey(k)
 	case m.find != "":
 		m.findKey(k)
 	case m.prefix != "":
 		id, ok := m.match(m.prefix + " " + s)
 		m.prefix = ""
 		if !ok {
-			m.count = 0
+			m.count, m.op, m.opCount = 0, "", 0
 			return
 		}
 		m.do(id)
@@ -143,35 +157,54 @@ func (m *Model) countKey(s string) bool {
 func (m *Model) findKey(k tea.KeyPressMsg) {
 	id, n := m.find, m.count
 	m.find, m.count = "", 0
-	if t := keyText(k); t != "" {
-		r, _ := utf8.DecodeRuneInString(t)
-		to, _ := m.findTarget(id, r, n)
-		m.jump(to, columnFree)
+	t := keyText(k)
+	if t == "" {
+		m.op, m.opCount = "", 0
+		return
 	}
+	r, _ := utf8.DecodeRuneInString(t)
+	if m.op != "" {
+		m.operatorFind(id, r, n)
+		return
+	}
+	to, _ := m.findTarget(id, r, n)
+	m.jump(to, columnFree)
 }
 
-// do runs an editor.normal action. Operators, VISUAL, the register, undo and search have no
-// effect yet.
+// do runs an editor.normal action.
 func (m *Model) do(id string) {
 	n := m.count
 	m.count = 0
+	// each command is an undo group of its own; an INSERT session stays in the group of the
+	// command that entered it
+	m.newGroup()
+	if m.op != "" {
+		m.operatorKey(id, n)
+		return
+	}
 	if mv, ok := motions[id]; ok {
 		m.jump(mv.to(m, n), mv.column)
 		return
 	}
-	switch id {
-	case "find_char", "find_char_back", "till_char", "till_char_back":
+	switch {
+	case findActions[id]:
 		m.find, m.count = id, n
-	case "insert":
-		m.enterInsert(m.cur.Col)
-	case "append":
-		m.enterInsert(min(m.cur.Col+1, m.buf.lineLen(m.cur.Line)))
-	case "insert_line_start":
-		m.enterInsert(m.firstNonBlank(m.cur.Line))
-	case "append_line_end":
-		m.enterInsert(m.buf.lineLen(m.cur.Line))
-	case "normal":
+	case id == "search":
+		m.searching, m.searchCount = true, n
+	case id == "search_next":
+		m.search(1, n)
+	case id == "search_prev":
+		m.search(-1, n)
+	case id == "normal":
 		m.mode, m.hasSel = ModeNormal, false
+	case m.visual():
+		if run, ok := visualCommands[id]; ok {
+			run(m)
+		}
+	default:
+		if run, ok := normalCommands[id]; ok {
+			run(m, n)
+		}
 	}
 }
 
@@ -203,7 +236,12 @@ func (m *Model) commandPaste(s string) {
 	if s == "" {
 		return
 	}
-	m.afterLast()
-	m.insert(s, false)
+	if m.visual() {
+		m.replaceVisual(s)
+	} else {
+		m.newGroup()
+		m.afterLast()
+		m.insert(s, false)
+	}
 	m.cur = m.rest(m.cur)
 }

@@ -267,6 +267,24 @@ func TestViewSelectionAndCursor(t *testing.T) {
 	}
 }
 
+func TestViewVisualSelection(t *testing.T) {
+	t.Parallel()
+	m := keys(normalAt(t, "abc\ndef", 1, 1), "v l l")
+	st := m.cfg.Styles
+	out := m.View(30, 2, true)
+	if !strings.Contains(out, st.Selected.Render("ab")) || !strings.Contains(out, st.Cursor.Render("c")) {
+		t.Errorf("VISUAL not rendered: %q", out)
+	}
+	one := keys(normalAt(t, "abc", 1, 2), "v")
+	if out := one.View(30, 1, false); !strings.Contains(out, st.Selected.Render("b")) {
+		t.Errorf("one selected character not rendered: %q", out)
+	}
+	lines := keys(normalAt(t, "abc\ndef", 1, 1), "V j").View(30, 2, true)
+	if !strings.Contains(lines, st.Selected.Render("abc ")) || !strings.Contains(lines, st.Selected.Render("ef")) {
+		t.Errorf("V-LINE not rendered: %q", lines)
+	}
+}
+
 func TestViewControlCharactersEscaped(t *testing.T) {
 	t.Parallel()
 	payload := "SELECT '\x1b]52;c;aGk=\x07'"
