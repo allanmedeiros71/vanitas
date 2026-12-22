@@ -20,6 +20,7 @@ type Config struct {
 	Registry    *keymap.Registry // scopes editor.insert and editor.normal
 	Placeholder string           // shown muted when the buffer is empty, not part of it
 	Vim         bool             // vim modes; New starts in INSERT
+	Register    *Register        // shared by several editors; nil: New makes a private one
 }
 
 // Model is the editor. Like the other components it has a value receiver, but the buffer and
@@ -42,6 +43,18 @@ type Model struct {
 	count    int    // count typed before a command, 0 for none
 	prefix   string // first key of a two-key sequence
 	find     string // find action waiting for its character
+
+	reg     *Register
+	op      string // operator waiting for its motion
+	opCount int    // count typed before the operator
+	group   uint64 // undo group of the next steps
+	groups  uint64 // last group id given
+
+	searching   bool   // the / prompt is open
+	pattern     string // pattern being typed
+	searchCount int
+	lastPattern string
+	emit        tea.Msg // message Update returns as a Cmd
 }
 
 // New builds an empty editor.
@@ -50,6 +63,10 @@ func New(cfg Config) Model {
 	if cfg.Vim {
 		m.mode = ModeInsert
 	}
+	if m.cfg.Register == nil {
+		m.cfg.Register = &Register{}
+	}
+	m.reg = m.cfg.Register
 	return m
 }
 
@@ -74,6 +91,7 @@ func (m Model) SetText(s string) Model {
 	m.buf = newBuffer(s)
 	m.cur, m.hasSel, m.wantSet, m.canMerge = Pos{}, false, false, false
 	m.undo, m.redo = nil, nil
+	m.anchor = Pos{}
 	m.ver++
 	m.vw.vOff, m.vw.hOff = 0, 0
 	return m.DropPending()
@@ -95,6 +113,7 @@ func (m Model) SetCursor(p Pos) Model {
 		m.cur = m.rest(m.cur)
 	}
 	m.hasSel, m.wantSet, m.canMerge = false, false, false
+	m.anchor = m.cur
 	return m
 }
 
@@ -116,10 +135,17 @@ func (m Model) Selection() (string, bool) {
 // InsertText inserts s at the cursor, replacing the selection, as one undo step. With vim it
 // ends in INSERT; from a command mode on the last character of a line it appends to the line.
 func (m Model) InsertText(s string) Model {
-	if m.command() {
+	switch {
+	case s == "":
+	case m.visual():
+		m.replaceVisual(s)
+	case m.command():
+		m.newGroup()
 		m.afterLast()
+		m.insert(s, false)
+	default:
+		m.insert(s, false)
 	}
-	m.insert(s, false)
 	if m.cfg.Vim {
 		m = m.DropPending()
 		m.mode, m.hasSel = ModeInsert, false
@@ -127,7 +153,57 @@ func (m Model) InsertText(s string) Model {
 	return m
 }
 
+// SelectionRange returns the bounds of the selection, to excluded; false when nothing is
+// selected.
+func (m Model) SelectionRange() (from, to Pos, ok bool) { return m.selRange() }
+
+// ReplaceRange replaces from..to with text, puts the cursor after it and leaves VISUAL. own
+// makes it an undo step of its own; otherwise it is part of the current INSERT session. The
+// same text changes nothing but the cursor.
+func (m Model) ReplaceRange(from, to Pos, text string, own bool) Model {
+	from, to = m.buf.clamp(from), m.buf.clamp(to)
+	if before(to, from) {
+		from, to = to, from
+	}
+	m = m.DropPending()
+	if m.visual() {
+		m.mode = ModeNormal
+	}
+	m.hasSel, m.wantSet = false, false
+	text = normalize(text)
+	if m.buf.text(from, to) == text {
+		m.cur = endOf(from, text)
+	} else {
+		session := m.group
+		if own || m.mode != ModeInsert {
+			m.newGroup()
+		}
+		m.edit(from, to, text, false)
+		if own {
+			m.group = session
+		}
+	}
+	if m.command() {
+		m.cur = m.rest(m.cur)
+	}
+	m.canMerge = false
+	return m
+}
+
+// newGroup starts an undo group.
+func (m *Model) newGroup() {
+	m.groups++
+	m.group = m.groups
+}
+
 func (m Model) selRange() (Pos, Pos, bool) {
+	if m.visual() {
+		from, to := m.visualRange()
+		if from == to {
+			return Pos{}, Pos{}, false
+		}
+		return from, to, true
+	}
 	if !m.hasSel || m.anchor == m.cur {
 		return Pos{}, Pos{}, false
 	}
@@ -263,9 +339,12 @@ func (m Model) Captures(k tea.KeyPressMsg) bool {
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.PasteMsg:
-		if m.command() {
+		switch {
+		case m.searching:
+			m.searchPaste(msg.Content)
+		case m.command():
 			m.commandPaste(msg.Content)
-		} else {
+		default:
 			m.insert(msg.Content, false)
 		}
 	case tea.KeyPressMsg:
@@ -274,6 +353,10 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		} else {
 			m.key(msg)
 		}
+	}
+	if out := m.emit; out != nil {
+		m.emit = nil
+		return m, func() tea.Msg { return out }
 	}
 	return m, nil
 }
@@ -361,17 +444,58 @@ func (m *Model) edit(from, to Pos, ins string, merge bool) {
 	m.redo = nil
 	if merge && m.canMerge && len(m.undo) > 0 {
 		last := &m.undo[len(m.undo)-1]
-		if last.removed == "" && last.after == prev && last.after.Line == from.Line {
+		if last.group == m.group && last.removed == "" && last.after == prev && last.after.Line == from.Line {
 			last.insert += ins
 			last.after = end
 			return
 		}
 	}
-	m.undo = append(m.undo, step{at: from, removed: removed, insert: ins, before: prev, after: end})
+	m.undo = append(m.undo, step{
+		at: from, removed: removed, insert: ins, before: prev, after: end, group: m.group, home: from,
+	})
 	if len(m.undo) > maxUndo {
 		m.undo = m.undo[len(m.undo)-maxUndo:]
 	}
 	m.canMerge = merge
+}
+
+// editHome is edit for a change whose start, where u puts the cursor, is not from.
+func (m *Model) editHome(from, to Pos, ins string, home Pos) {
+	ver := m.ver
+	m.edit(from, to, ins, false)
+	if m.ver != ver {
+		m.undo[len(m.undo)-1].home = home
+	}
+}
+
+// undoGroups is u: it undoes n groups.
+func (m *Model) undoGroups(n int) {
+	for range max(n, 1) {
+		if len(m.undo) == 0 {
+			return
+		}
+		group := m.undo[len(m.undo)-1].group
+		var home Pos
+		for len(m.undo) > 0 && m.undo[len(m.undo)-1].group == group {
+			home = m.undo[len(m.undo)-1].home
+			m.undoStep()
+		}
+		m.cur = m.rest(m.buf.clamp(home))
+	}
+}
+
+// redoGroups is ctrl+r: it redoes n groups.
+func (m *Model) redoGroups(n int) {
+	for range max(n, 1) {
+		if len(m.redo) == 0 {
+			return
+		}
+		first := m.redo[len(m.redo)-1]
+		for len(m.redo) > 0 && m.redo[len(m.redo)-1].group == first.group {
+			m.redoStep()
+		}
+		m.cur = m.rest(m.buf.clamp(first.home))
+	}
 }
 
 func (m *Model) undoStep() {
