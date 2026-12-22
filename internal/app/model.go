@@ -15,6 +15,7 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
 	"github.com/allanmedeiros71/vanitas/internal/ui/confirm"
 	"github.com/allanmedeiros71/vanitas/internal/ui/connpicker"
+	"github.com/allanmedeiros71/vanitas/internal/ui/editor"
 	"github.com/allanmedeiros71/vanitas/internal/ui/explorer"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
 	"github.com/allanmedeiros71/vanitas/internal/ui/palette"
@@ -108,11 +109,13 @@ type Model struct {
 	state          *stateHolder // state.db, shared by the copies of the model
 	stateKey       string       // the open connection's key in state.db, "" without one
 	persistGen     int          // generation of the pending debounced save
+	// register is what y and d keep for p: one for the session, shared by the tabs, in memory only
+	register *editor.Register
 }
 
 // New builds the root model from loaded options.
 func New(opts Options) Model {
-	m := Model{opts: opts, st: theme.NewStyles(opts.Theme, opts.NoColor), state: &stateHolder{path: opts.Paths.State}}
+	m := Model{opts: opts, st: theme.NewStyles(opts.Theme, opts.NoColor), state: &stateHolder{path: opts.Paths.State}, register: &editor.Register{}}
 	switch {
 	case len(opts.Warnings) > 0:
 		m.status = strings.Join(opts.Warnings, " · ")

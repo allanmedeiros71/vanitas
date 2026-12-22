@@ -144,6 +144,10 @@ func (m Model) openQueryTab(database, text string) Model {
 		Registry: m.registry(),
 		Text:     text,
 		Cursor:   editor.Pos{Col: len(text)}, // clamped to the end of the text
+
+		Vim:         m.opts.Settings.VimMode,
+		StartNormal: text != "",
+		Register:    m.register,
 	}
 	if d, ok := db.Lookup(m.driver); ok {
 		cfg.Dialect = d.Dialect()
@@ -303,18 +307,92 @@ func (m Model) focusPanel(p panel) Model {
 	return m
 }
 
-// editorKey routes a key with the editor of the active query tab focused: the app's editor
-// actions, then the editor's own keys (text included), then the global keys.
+// editorKey routes a key with the editor of the active query tab focused: the key a pending vim
+// command waits for, then the app's editor actions, then the editor's own keys (text included),
+// then the global keys. Whatever leaves the editor drops what is pending in it.
 func (m Model) editorKey(k tea.KeyPressMsg) (Model, tea.Cmd) {
-	if id, ok := m.registry().Match(keymap.ScopeEditorInsert, k.String()); ok && slices.Contains(editorAppActions, id) {
-		return m.editorAction(id)
-	}
 	q, i, _ := m.activeQuery()
-	if q.Editor().Captures(k) {
+	ed := q.Editor()
+	if ed.AwaitsKey() && ed.Captures(k) {
 		return m.updateEditor(i, k)
 	}
-	next, cmd := m.dispatch(k, []keymap.Scope{keymap.ScopeGlobal}, globalHandlers)
+	if h, ok := m.editorAppKey(ed.Mode(), k); ok {
+		return h(m.dropPending())
+	}
+	if ed.Captures(k) {
+		return m.updateEditor(i, k)
+	}
+	next, cmd := m.dropPending().dispatch(k, []keymap.Scope{keymap.ScopeGlobal}, globalHandlers)
 	return next.(Model), cmd
+}
+
+// commandMode reports whether keys are vim commands (NORMAL, VISUAL, V-LINE) in mode.
+func commandMode(mode editor.Mode) bool {
+	return mode != editor.ModePlain && mode != editor.ModeInsert
+}
+
+// editorAppKey is what the app does with k in the editor in mode; false when k is not its own.
+func (m Model) editorAppKey(mode editor.Mode, k tea.KeyPressMsg) (handler, bool) {
+	scope := keymap.ScopeEditorInsert
+	if commandMode(mode) {
+		scope = keymap.ScopeEditorNormal
+	}
+	id, ok := m.registry().Match(scope, k.String())
+	switch {
+	case !ok:
+		return nil, false
+	case slices.Contains(editorAppActions, id):
+		return func(m Model) (Model, tea.Cmd) { return m.editorAction(id) }, true
+	case !commandMode(mode):
+		return nil, false
+	}
+	switch id {
+	case actPrevTab, actNextTab:
+		return tabHandlers[id], true
+	case actLeader, actHelp, actNextPanel, actPrevPanel:
+		return globalHandlers[id], true
+	}
+	return nil, false
+}
+
+// dropPending forgets the unfinished vim command of the active query tab; its mode and selection
+// stay.
+func (m Model) dropPending() Model {
+	if q, _, ok := m.activeQuery(); ok {
+		m = m.withActiveQuery(q.WithEditor(q.Editor().DropPending()))
+	}
+	return m
+}
+
+// onToolMsg handles the messages of the query editor and its tools; false when msg is not one.
+func (m Model) onToolMsg(msg tea.Msg) (Model, tea.Cmd, bool) {
+	switch msg := msg.(type) {
+	case editor.YankMsg:
+		return m, m.copyCmd(grid.CopyMsg{Text: msg.Text, What: yankedWhat(msg.Lines)}), true
+	case editor.StatusMsg:
+		m.status, m.statusKind = msg.Text, statusInfo
+		return m, nil, true
+	}
+	return m, nil, false
+}
+
+// yankedWhat names a yank of lines whole lines (0: part of a line) for the status line.
+func yankedWhat(lines int) string {
+	switch lines {
+	case 0:
+		return "text"
+	case 1:
+		return "1 line"
+	}
+	return strconv.Itoa(lines) + " lines"
+}
+
+// HelpLines returns the lines of the open help (read-only view for tests); nil when it is closed.
+func (m Model) HelpLines() []string {
+	if m.overlay != overlayHelp {
+		return nil
+	}
+	return m.helpModal.Lines()
 }
 
 // updateEditor gives msg (a key or a paste) to the editor of the query tab at index i.
@@ -347,9 +425,16 @@ func footerOf(reg *keymap.Registry, items ...[2]string) []key.Binding {
 	return out
 }
 
-// editorFooter is the footer of a focused editor; no help entry, `?` types a question mark.
+// editorFooter is the footer of a focused editor. Where text is typed it has no help entry: `?`
+// types a question mark.
 func (m Model) editorFooter() []key.Binding {
 	in, g := string(keymap.ScopeEditorInsert), string(keymap.ScopeGlobal)
+	if q, _, ok := m.activeQuery(); ok && commandMode(q.Editor().Mode()) {
+		n := string(keymap.ScopeEditorNormal)
+		return footerOf(m.registry(),
+			[2]string{n, actRun}, [2]string{n, "insert"}, [2]string{n, "search"}, [2]string{n, actRunAll},
+			[2]string{n, actCancel}, [2]string{n, actLeader}, [2]string{n, actHelp}, [2]string{g, actFocusGrid})
+	}
 	return footerOf(m.registry(),
 		[2]string{in, actRun}, [2]string{in, actRunAll}, [2]string{in, actCancel},
 		[2]string{in, actHistory}, [2]string{in, actQuickSearch}, [2]string{g, actFocusGrid})
@@ -375,13 +460,19 @@ func (m Model) resultsFooter() []key.Binding {
 
 // queryHelp is the help sections of a query tab.
 func (m Model) queryHelp(reg *keymap.Registry) []help.Section {
-	return []help.Section{
-		{Title: "Editor", Bindings: toBindings(reg.Bindings(keymap.ScopeEditorInsert))},
+	editors := []help.Section{{Title: "Editor", Bindings: toBindings(reg.Bindings(keymap.ScopeEditorInsert))}}
+	if m.opts.Settings.VimMode {
+		editors = []help.Section{
+			{Title: "Normal", Bindings: toBindings(reg.Bindings(keymap.ScopeEditorNormal))},
+			{Title: "Insert", Bindings: editors[0].Bindings},
+		}
+	}
+	return append(editors, []help.Section{
 		{Title: "Query", Bindings: toBindings(reg.Bindings(keymap.ScopeQuery))},
 		{Title: "Results", Bindings: toBindings(reg.Bindings(keymap.ScopeGrid))},
 		{Title: "Tabs", Bindings: toBindings(reg.Bindings(keymap.ScopeTabs))},
 		{Title: "Global", Bindings: toBindings(reg.Bindings(keymap.ScopeGlobal))},
-	}
+	}...)
 }
 
 // EditorText returns the text of the active query tab's editor (read-only view for tests).

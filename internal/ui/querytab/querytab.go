@@ -36,6 +36,10 @@ type Config struct {
 	Registry *keymap.Registry
 	Text     string // restored content
 	Cursor   editor.Pos
+
+	Vim         bool             // the editor has vim modes
+	StartNormal bool             // with Vim, start in NORMAL instead of INSERT
+	Register    *editor.Register // shared by the tabs of a session
 }
 
 // Model is a query tab.
@@ -63,8 +67,12 @@ func New(cfg Config) Model {
 	}
 	ed := editor.New(editor.Config{
 		Dialect: name, Styles: cfg.Styles, Registry: cfg.Registry, Placeholder: editorPlaceholder,
+		Vim: cfg.Vim, Register: cfg.Register,
 	})
 	ed = ed.SetText(cfg.Text).SetCursor(cfg.Cursor)
+	if cfg.StartNormal {
+		ed = ed.SetMode(editor.ModeNormal) // no effect without vim
+	}
 	return Model{cfg: cfg, ed: ed, r: &runner{}, dname: name}
 }
 
@@ -73,6 +81,9 @@ func (m Model) ID() int { return m.cfg.ID }
 
 // Title is the tab title.
 func (m Model) Title() string { return m.cfg.Title }
+
+// Database is the database the tab's session opens in; "" is the connected one.
+func (m Model) Database() string { return m.cfg.Database }
 
 // Editor returns the editor.
 func (m Model) Editor() editor.Model { return m.ed }

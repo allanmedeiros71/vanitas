@@ -338,6 +338,10 @@ func (m Model) restoredConfig(id int, b state.Buffer) querytab.Config {
 		Registry: m.registry(),
 		Text:     b.Text,
 		Cursor:   editor.Pos{Line: b.Line, Col: b.Col},
+
+		Vim:         m.opts.Settings.VimMode,
+		StartNormal: true,
+		Register:    m.register,
 	}
 	if d, ok := db.Lookup(m.driver); ok {
 		cfg.Dialect = d.Dialect()
