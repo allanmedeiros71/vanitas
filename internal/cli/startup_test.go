@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/allanmedeiros71/vanitas/internal/app"
 	"github.com/allanmedeiros71/vanitas/internal/config"
 )
 
@@ -93,6 +96,52 @@ func TestPrepareSetsTheClipboardFromTheEnvironment(t *testing.T) {
 		closeLog()
 		if opts.Clipboard.SSH != want || opts.Clipboard.System == nil {
 			t.Fatalf("SSH_TTY=%q: %+v", env, opts.Clipboard)
+		}
+	}
+}
+
+// drive feeds msg to the model and runs the commands it returns.
+func drive(m tea.Model, msg tea.Msg) tea.Model {
+	m, cmd := m.Update(msg)
+	for cmd != nil {
+		next := cmd()
+		if next == nil {
+			break
+		}
+		m, cmd = m.Update(next)
+	}
+	return m
+}
+
+func TestPrepareResolvesTheExternalEditorWithoutSavingIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		settings, saved, want string
+		env                   map[string]string
+	}{
+		{"", "", "nano", map[string]string{"EDITOR": "nano"}},
+		{`external_editor = "code --wait"`, "code --wait", "nvim", map[string]string{"VANITAS_EDITOR": "nvim"}},
+	} {
+		paths := config.PathsIn(t.TempDir())
+		write(t, paths.Settings, tc.settings+"\n")
+		opts, closeLog, err := Prepare(paths, nil, envOf(tc.env))
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeLog()
+		if opts.ExternalEditor != tc.want || opts.Settings.ExternalEditor != tc.saved {
+			t.Fatalf("editor %q, setting %q", opts.ExternalEditor, opts.Settings.ExternalEditor)
+		}
+		opts.Start.Picker = false
+		m := drive(app.New(opts), tea.WindowSizeMsg{Width: 120, Height: 40})
+		m = drive(m, tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+		drive(m, tea.KeyPressMsg{Code: 't', Text: "t"})
+		s, _, err := config.LoadSettings(paths.Settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Theme == "vanitas" || s.ExternalEditor != tc.saved {
+			t.Errorf("saved theme %q, external_editor %q, want %q", s.Theme, s.ExternalEditor, tc.saved)
 		}
 	}
 }

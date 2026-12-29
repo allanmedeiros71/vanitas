@@ -45,6 +45,8 @@ type shellWorld struct {
 	closeLogs func()
 	raw       []string // payloads of the tea.RawMsg the app asked to write to the terminal
 	closed    bool     // the current model was closed
+	// editorRuns counts the runs of the external editor that came back.
+	editorRuns int
 
 	// asyncAfter, when set, parks a command that takes longer in background (see run); zero
 	// runs every command to the end inside the key press.
@@ -229,6 +231,11 @@ func (w *shellWorld) handle(msg tea.Msg) error {
 		// what the program would write straight to the terminal
 		w.raw = append(w.raw, fmt.Sprint(msg.Msg))
 		return nil
+	case app.ExternalEditorMsg:
+		// the program would suspend the terminal; here the editor needs none
+		done := msg.Done(msg.Cmd.Run())
+		w.editorRuns++
+		return w.handle(done)
 	default:
 		return w.send(msg)
 	}

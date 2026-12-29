@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -15,6 +16,7 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/clipboard"
 	"github.com/allanmedeiros71/vanitas/internal/config"
 	"github.com/allanmedeiros71/vanitas/internal/conn"
+	"github.com/allanmedeiros71/vanitas/internal/extedit"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
@@ -121,6 +123,7 @@ func prepare(paths config.Paths, sa startArgs, getenv func(string) string) (app.
 		return app.Options{}, nil, err
 	}
 	opts.Clipboard = clipboard.FromEnv(getenv)
+	opts.ExternalEditor = extedit.Resolve(getenv, opts.Settings.ExternalEditor, runtime.GOOS)
 	if err := attachConnections(&opts, paths, sa); err != nil {
 		closeLog()
 		return app.Options{}, nil, err
