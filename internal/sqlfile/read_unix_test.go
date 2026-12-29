@@ -38,9 +38,6 @@ func TestReadRefusesDevicesAndFIFOs(t *testing.T) {
 
 func TestReadWithoutPermission(t *testing.T) {
 	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("root reads any file")
-	}
 	p := write(t, []byte("SELECT 1"))
 	if err := os.Chmod(p, 0); err != nil {
 		t.Fatal(err)

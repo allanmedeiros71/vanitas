@@ -53,7 +53,7 @@ func Read(ctx context.Context, path string) (string, error) {
 	if err := checkRegular(info); err != nil {
 		return "", err
 	}
-	f, err := os.Open(path) //nolint:gosec // the user typed the path of the file to open
+	f, err := os.Open(path) // #nosec G304 -- the user typed the path of the file to open
 	if err != nil {
 		return "", err
 	}

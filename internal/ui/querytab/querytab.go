@@ -31,7 +31,7 @@ type Config struct {
 	ID       int
 	Title    string // "query 3", or the name of the file
 	File     string // absolute path of the tab's file, "" = none
-	Conn    db.Conn
+	Conn     db.Conn
 	Database string // "" = connected database (D-56)
 	Dialect  dialect.Dialect
 	Grid     grid.Options
