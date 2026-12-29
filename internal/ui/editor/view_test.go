@@ -361,6 +361,38 @@ func BenchmarkTypeMiddleOf5000Lines(b *testing.B) {
 	}
 }
 
+func TestCellOfTheLastView(t *testing.T) {
+	t.Parallel()
+	m := newEditor(t, strings.Repeat("x\n", 9)+"界\tab"+strings.Repeat("y", 50))
+	if _, _, ok := m.CellOf(Pos{0, 0}); ok {
+		t.Error("a cell before any View")
+	}
+	m = m.SetCursor(Pos{9, 0})
+	m.View(24, 4, true) // lines 7..10, a gutter of 3 and a space, 20 cells of text
+	for _, tc := range []struct {
+		p    Pos
+		x, y int
+		ok   bool
+	}{
+		{Pos{9, 0}, 4, 3, true},
+		{Pos{9, 1}, 6, 3, true},   // after a wide rune
+		{Pos{9, 3}, 11, 3, true},  // after a tab and a letter
+		{Pos{9, 54}, 23, 3, true}, // clamped to the right edge
+		{Pos{6, 1}, 5, 0, true},
+		{Pos{5, 0}, 0, 0, false}, // above the window
+	} {
+		x, y, ok := m.CellOf(tc.p)
+		if x != tc.x || y != tc.y || ok != tc.ok {
+			t.Errorf("CellOf(%v) = %d,%d,%v want %d,%d,%v", tc.p, x, y, ok, tc.x, tc.y, tc.ok)
+		}
+	}
+	m = m.SetCursor(Pos{9, 54})
+	m.View(24, 4, true) // scrolled to the right
+	if x, _, _ := m.CellOf(Pos{9, 0}); x != 4 {
+		t.Errorf("a column left of the window is at %d, want the left edge 4", x)
+	}
+}
+
 func bigEditor(t *testing.T) Model {
 	t.Helper()
 	th, _, _ := theme.Load("dracula", nil)

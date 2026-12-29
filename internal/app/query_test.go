@@ -216,7 +216,7 @@ func TestQueryHelp(t *testing.T) {
 		m = send(m, tea.KeyPressMsg{Code: tea.KeyDown})
 		s += screen(m)
 	}
-	for _, want := range []string{"Help — Results", "Normal", "Insert", "Query", "Results", "Tabs", "Global"} {
+	for _, want := range []string{"Help — Results", "Normal", "Insert", "Completion", "Query", "Results", "Tabs", "Global"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("help does not show %q:\n%s", want, s)
 		}

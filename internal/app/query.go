@@ -10,6 +10,7 @@ import (
 
 	"github.com/allanmedeiros71/vanitas/internal/db"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
+	"github.com/allanmedeiros71/vanitas/internal/ui/completion"
 	"github.com/allanmedeiros71/vanitas/internal/ui/editor"
 	"github.com/allanmedeiros71/vanitas/internal/ui/grid"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
@@ -74,7 +75,7 @@ func (m Model) onPaste(msg tea.PasteMsg) (Model, tea.Cmd) {
 		return m, cmd
 	case m.focus == panelEditor && m.overlay == overlayNone && !m.pickerOpen:
 		if _, i, ok := m.activeQuery(); ok {
-			return m.updateEditor(i, msg)
+			return m.closeCompletion().updateEditor(i, msg)
 		}
 	}
 	return m, nil
@@ -307,22 +308,28 @@ func (m Model) focusPanel(p panel) Model {
 	return m
 }
 
-// editorKey routes a key with the editor of the active query tab focused: the key a pending vim
-// command waits for, then the app's editor actions, then the editor's own keys (text included),
-// then the global keys. Whatever leaves the editor drops what is pending in it.
+// editorKey routes a key with the editor of the active query tab focused: the keys of the shown
+// completion popup, then the key a pending vim command waits for, then the app's editor actions,
+// then the editor's own keys (text included), then the global keys. Whatever leaves the editor
+// drops what is pending in it and closes the completion.
 func (m Model) editorKey(k tea.KeyPressMsg) (Model, tea.Cmd) {
+	if m.popupShown() {
+		if next, ok := m.completionKey(k); ok {
+			return next, nil
+		}
+	}
 	q, i, _ := m.activeQuery()
 	ed := q.Editor()
 	if ed.AwaitsKey() && ed.Captures(k) {
-		return m.updateEditor(i, k)
+		return m.editorInput(i, k)
 	}
 	if h, ok := m.editorAppKey(ed.Mode(), k); ok {
-		return h(m.dropPending())
+		return h(m.closeCompletion().dropPending())
 	}
 	if ed.Captures(k) {
-		return m.updateEditor(i, k)
+		return m.editorInput(i, k)
 	}
-	next, cmd := m.dropPending().dispatch(k, []keymap.Scope{keymap.ScopeGlobal}, globalHandlers)
+	next, cmd := m.closeCompletion().dropPending().dispatch(k, []keymap.Scope{keymap.ScopeGlobal}, globalHandlers)
 	return next.(Model), cmd
 }
 
@@ -372,6 +379,9 @@ func (m Model) onToolMsg(msg tea.Msg) (Model, tea.Cmd, bool) {
 	case editor.StatusMsg:
 		m.status, m.statusKind = msg.Text, statusInfo
 		return m, nil, true
+	case completion.LoadedMsg:
+		m, cmd := m.onCompletionLoaded(msg)
+		return m, cmd, true
 	}
 	return m, nil, false
 }
@@ -429,6 +439,11 @@ func footerOf(reg *keymap.Registry, items ...[2]string) []key.Binding {
 // types a question mark.
 func (m Model) editorFooter() []key.Binding {
 	in, g := string(keymap.ScopeEditorInsert), string(keymap.ScopeGlobal)
+	if m.popupShown() {
+		c := string(keymap.ScopeCompletion)
+		return footerOf(m.registry(),
+			[2]string{c, actAccept}, [2]string{c, actNextItem}, [2]string{c, actPrevItem}, [2]string{c, actClosePopup})
+	}
 	if q, _, ok := m.activeQuery(); ok && commandMode(q.Editor().Mode()) {
 		n := string(keymap.ScopeEditorNormal)
 		return footerOf(m.registry(),
@@ -467,6 +482,7 @@ func (m Model) queryHelp(reg *keymap.Registry) []help.Section {
 			{Title: "Insert", Bindings: editors[0].Bindings},
 		}
 	}
+	editors = append(editors, help.Section{Title: "Completion", Bindings: toBindings(reg.Bindings(keymap.ScopeCompletion))})
 	return append(editors, []help.Section{
 		{Title: "Query", Bindings: toBindings(reg.Bindings(keymap.ScopeQuery))},
 		{Title: "Results", Bindings: toBindings(reg.Bindings(keymap.ScopeGrid))},

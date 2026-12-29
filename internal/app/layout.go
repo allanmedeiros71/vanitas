@@ -69,7 +69,31 @@ func (m Model) body(g geometry) string {
 	if m.overlay == overlayLeader {
 		out = overlayBottomRight(out, m.leader.View())
 	}
-	return out
+	return m.drawCompletion(g, out)
+}
+
+// drawCompletion draws the completion popup over the body: below the cursor line with its left
+// edge at the start of the prefix, above the line or further left when it does not fit there. It
+// needs the editor to have been drawn.
+func (m Model) drawCompletion(g geometry, body string) string {
+	q, _, ok := m.activeQuery()
+	if !ok || !m.popupShown() || q.Maximized() == querytab.PaneResults {
+		return body
+	}
+	cellX, row, ok := q.Editor().CellOf(m.completion.from)
+	if !ok {
+		return body
+	}
+	box := m.completion.popup.View(g.mainW, m.st)
+	w, h := lipgloss.Width(box), lipgloss.Height(box)
+	// the tab bar line and the top border of the editor come before its first row
+	line := 2 + row
+	x := max(g.explorerW, min(g.explorerW+1+cellX, m.width-w))
+	y := line + 1
+	if y+h > g.bodyH {
+		y = max(0, line-h)
+	}
+	return overlayAt(body, box, x, y)
 }
 
 // mainArea is the tab bar line and the panels: the active table tab, or the phase 1 placeholders.
@@ -100,17 +124,29 @@ func (m Model) mainArea(g geometry) string {
 
 // overlayBottomRight draws top over the bottom-right corner of base.
 func overlayBottomRight(base, top string) string {
+	x := max(0, lipgloss.Width(base)-lipgloss.Width(top))
+	y := max(0, lipgloss.Height(base)-lipgloss.Height(top))
+	return overlayAt(base, top, x, y)
+}
+
+// overlayAt draws top over base with its first cell at x, y. Every line keeps its width, also
+// when an edge of top cuts a wide character of base in half.
+func overlayAt(base, top string, x, y int) string {
 	lines := strings.Split(base, "\n")
-	tl := strings.Split(top, "\n")
 	tw := lipgloss.Width(top)
-	x := max(0, lipgloss.Width(base)-tw)
-	y := max(0, len(lines)-len(tl))
-	for i, t := range tl {
+	for i, t := range strings.Split(top, "\n") {
 		row := y + i
 		if row >= len(lines) {
 			break
 		}
-		lines[row] = ansi.Truncate(lines[row], x, "") + t + ansi.TruncateLeft(lines[row], x+tw, "")
+		l := lines[row]
+		rest := max(0, ansi.StringWidth(l)-x-tw)
+		right := ansi.TruncateLeft(l, x+tw, "")
+		if ansi.StringWidth(right) > rest {
+			right = ansi.TruncateLeft(l, x+tw+1, "")
+		}
+		right = strings.Repeat(" ", max(0, rest-ansi.StringWidth(right))) + right
+		lines[row] = fitLine(l, x) + t + right
 	}
 	return strings.Join(lines, "\n")
 }
