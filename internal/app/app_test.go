@@ -245,7 +245,7 @@ func TestPhase5LeaderEntriesDoNothingYet(t *testing.T) {
 		if name == "query tab" {
 			m = presses(m, "alt+1")
 		}
-		for _, k := range []string{"f", "E", "o", "w"} {
+		for _, k := range []string{"E", "o", "w"} {
 			open := presses(m, "space")
 			if !strings.Contains(screen(open), "format SQL") {
 				t.Fatalf("%s: leader not open:\n%s", name, screen(open))
