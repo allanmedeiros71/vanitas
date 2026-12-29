@@ -174,6 +174,8 @@ func (m Model) queryAction(id string) (Model, tea.Cmd) {
 		return m.historyAction()
 	case actQuickSearch:
 		return m.quickSearchAction(), nil
+	case actFormat:
+		return m.formatSQL(), nil
 	case actCancelQuery:
 		if q, _, ok := m.activeQuery(); ok {
 			q, cmd := q.Cancel()
