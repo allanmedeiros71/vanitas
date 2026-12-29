@@ -39,6 +39,8 @@ type Options struct {
 	Start Start
 	// Clipboard copies the grid's text; the zero value uses OSC 52 only.
 	Clipboard clipboard.Copier
+	// ExternalEditor is the resolved command of leader E; unlike the setting it is never saved.
+	ExternalEditor string
 }
 
 // copiedMsg reports a finished copy; what names the copied thing for the status line.
@@ -111,6 +113,7 @@ type Model struct {
 	stateKey       string       // the open connection's key in state.db, "" without one
 	persistGen     int          // generation of the pending debounced save
 	fileBusy       int          // file commands started whose result has not come back
+	externalOpen   bool         // the external editor was asked for and has not come back
 	// register is what y and d keep for p: one for the session, shared by the tabs, in memory only
 	register *editor.Register
 }

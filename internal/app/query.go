@@ -10,6 +10,7 @@ import (
 
 	"github.com/allanmedeiros71/vanitas/internal/db"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
+	"github.com/allanmedeiros71/vanitas/internal/sqlfile"
 	"github.com/allanmedeiros71/vanitas/internal/ui/completion"
 	"github.com/allanmedeiros71/vanitas/internal/ui/editor"
 	"github.com/allanmedeiros71/vanitas/internal/ui/fileprompt"
@@ -184,6 +185,8 @@ func (m Model) queryAction(id string) (Model, tea.Cmd) {
 		return m.formatSQL(), nil
 	case actOpenFile:
 		return m.openFilePrompt(), nil
+	case actExternalEditor:
+		return m.startExternalEditor()
 	case actCancelQuery:
 		if q, _, ok := m.activeQuery(); ok {
 			q, cmd := q.Cancel()
@@ -399,6 +402,15 @@ func (m Model) onToolMsg(msg tea.Msg) (Model, tea.Cmd, bool) {
 		return m, cmd, true
 	case fileOpenedMsg:
 		m, cmd := m.onFileOpened(msg)
+		return m, cmd, true
+	case ExternalEditorMsg:
+		return m, tea.ExecProcess(msg.Cmd, msg.Done), true
+	case externalFailedMsg:
+		m.externalOpen = false
+		m.status, m.statusKind = "external editor failed: "+sqlfile.Reason(msg.err), statusError
+		return m, nil, true
+	case externalDoneMsg:
+		m, cmd := m.onExternalDone(msg)
 		return m, cmd, true
 	}
 	return m, nil, false
