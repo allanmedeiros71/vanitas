@@ -1,3 +1,6 @@
+//go:build unix
+
+// The editors of these tests are shell scripts.
 package app
 
 import (
@@ -7,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -17,9 +19,6 @@ import (
 // editorScript is an editor command running body, with the temporary file as "$1".
 func editorScript(t *testing.T, body string) string {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script editor")
-	}
 	p := filepath.Join(t.TempDir(), "editor.sh")
 	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil { // #nosec G306 -- a test script must be executable
 		t.Fatal(err)

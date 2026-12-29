@@ -69,9 +69,6 @@ func TestPrepareModes(t *testing.T) {
 }
 
 func TestPrepareFailsLeavingNothing(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root writes to any directory")
-	}
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o500); err != nil { // #nosec G302 -- a directory needs its execute bit
 		t.Fatal(err)
