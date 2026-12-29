@@ -3,6 +3,8 @@
 package querytab
 
 import (
+	"path/filepath"
+
 	"github.com/allanmedeiros71/vanitas/internal/db"
 	"github.com/allanmedeiros71/vanitas/internal/db/dialect"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
@@ -27,8 +29,9 @@ const editorPlaceholder = "-- write SQL, ctrl+enter to run"
 // Config is what New needs.
 type Config struct {
 	ID       int
-	Title    string // "query 3"
-	Conn     db.Conn
+	Title    string // "query 3", or the name of the file
+	File     string // absolute path of the tab's file, "" = none
+	Conn    db.Conn
 	Database string // "" = connected database (D-56)
 	Dialect  dialect.Dialect
 	Grid     grid.Options
@@ -81,6 +84,15 @@ func (m Model) ID() int { return m.cfg.ID }
 
 // Title is the tab title.
 func (m Model) Title() string { return m.cfg.Title }
+
+// File is the absolute path of the tab's file, "" when it has none.
+func (m Model) File() string { return m.cfg.File }
+
+// WithFile gives the tab the file at path, which names it.
+func (m Model) WithFile(path string) Model {
+	m.cfg.File, m.cfg.Title = path, filepath.Base(path)
+	return m
+}
 
 // Database is the database the tab's session opens in; "" is the connected one.
 func (m Model) Database() string { return m.cfg.Database }

@@ -1,6 +1,7 @@
 package querytab
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -162,6 +163,19 @@ func TestRestoredContent(t *testing.T) {
 		t.Fatal("WithEditor did not replace the editor")
 	}
 	m.Close()
+}
+
+func TestWithFileNamesTheTab(t *testing.T) {
+	t.Parallel()
+	m := newTab(t, Config{Title: "query 1"})
+	if m.File() != "" || m.Title() != "query 1" {
+		t.Fatalf("new tab: file %q title %q", m.File(), m.Title())
+	}
+	path := filepath.Join(t.TempDir(), "report.sql")
+	f := m.WithFile(path)
+	if f.File() != path || f.Title() != "report.sql" || m.File() != "" {
+		t.Errorf("file %q title %q, the old tab has %q", f.File(), f.Title(), m.File())
+	}
 }
 
 func TestDialectName(t *testing.T) {

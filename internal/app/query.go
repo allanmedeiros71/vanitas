@@ -12,6 +12,7 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
 	"github.com/allanmedeiros71/vanitas/internal/ui/completion"
 	"github.com/allanmedeiros71/vanitas/internal/ui/editor"
+	"github.com/allanmedeiros71/vanitas/internal/ui/fileprompt"
 	"github.com/allanmedeiros71/vanitas/internal/ui/grid"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
 	"github.com/allanmedeiros71/vanitas/internal/ui/querytab"
@@ -109,11 +110,12 @@ func (m Model) withActiveQuery(q querytab.Model) Model {
 	return m
 }
 
-// nextQueryTitle is "query N" with N the lowest positive number no open query tab uses.
+// nextQueryTitle is "query N" with N the lowest positive number no open query tab uses; the tab of
+// a file uses none, whatever its name.
 func (m Model) nextQueryTitle() string {
 	used := map[int]bool{}
 	for _, t := range m.tabs {
-		if t.query {
+		if t.query && t.q.File() == "" {
 			if n, err := strconv.Atoi(strings.TrimPrefix(t.q.Title(), queryPrefix)); err == nil {
 				used[n] = true
 			}
@@ -130,8 +132,9 @@ func (m Model) nextQueryTitle() string {
 func (m Model) newQueryTab() Model { return m.openQueryTab("", "") }
 
 // openQueryTab opens a query tab holding text, its cursor at the end, whose session opens in
-// database ("" = the connected one, D-56), with the editor focused.
-func (m Model) openQueryTab(database, text string) Model {
+// database ("" = the connected one, D-56), with the editor focused. with changes the tab before it
+// is built (a file sets its title, path and cursor).
+func (m Model) openQueryTab(database, text string, with ...func(*querytab.Config)) Model {
 	if m.session.conn == nil {
 		m.status, m.statusKind = "not connected", statusInfo
 		return m
@@ -152,6 +155,9 @@ func (m Model) openQueryTab(database, text string) Model {
 	}
 	if d, ok := db.Lookup(m.driver); ok {
 		cfg.Dialect = d.Dialect()
+	}
+	for _, change := range with {
+		change(&cfg)
 	}
 	m.nextTabID++
 	cfg.ID = m.nextTabID
@@ -176,6 +182,8 @@ func (m Model) queryAction(id string) (Model, tea.Cmd) {
 		return m.quickSearchAction(), nil
 	case actFormat:
 		return m.formatSQL(), nil
+	case actOpenFile:
+		return m.openFilePrompt(), nil
 	case actCancelQuery:
 		if q, _, ok := m.activeQuery(); ok {
 			q, cmd := q.Cancel()
@@ -383,6 +391,14 @@ func (m Model) onToolMsg(msg tea.Msg) (Model, tea.Cmd, bool) {
 		return m, nil, true
 	case completion.LoadedMsg:
 		m, cmd := m.onCompletionLoaded(msg)
+		return m, cmd, true
+	case fileprompt.CancelledMsg:
+		return m.closeModal(), nil, true
+	case fileprompt.SubmittedMsg:
+		m, cmd := m.closeModal().startOpenFile(msg.Path)
+		return m, cmd, true
+	case fileOpenedMsg:
+		m, cmd := m.onFileOpened(msg)
 		return m, cmd, true
 	}
 	return m, nil, false
