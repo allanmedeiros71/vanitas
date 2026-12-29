@@ -49,6 +49,9 @@ func (m Model) openFilePrompt() Model {
 	return m.openModal(filePromptModal{fileprompt.New("Open SQL file", "", m.st, m.registry())})
 }
 
+// FileBusy reports whether a file command is running.
+func (m Model) FileBusy() bool { return m.fileBusy > 0 }
+
 // startOpenFile reads the file typed, unless a tab already has it.
 func (m Model) startOpenFile(typed string) (Model, tea.Cmd) {
 	if m.session.conn == nil {
@@ -60,6 +63,7 @@ func (m Model) startOpenFile(typed string) (Model, tea.Cmd) {
 			open = append(open, t.q.File())
 		}
 	}
+	m.fileBusy++
 	return m, openFileCmd(m.explorerGen, typed, open)
 }
 
@@ -94,6 +98,7 @@ func resolveFile(typed string) (string, error) {
 // onFileOpened shows the file in its tab, a new one when none has it, or reports why it could not
 // be opened. A result of a connection that is gone is dropped.
 func (m Model) onFileOpened(msg fileOpenedMsg) (Model, tea.Cmd) {
+	m.fileBusy--
 	if m.session.conn == nil || msg.gen != m.explorerGen {
 		return m, nil
 	}

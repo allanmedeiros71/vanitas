@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cucumber/godog"
 )
@@ -46,9 +47,16 @@ func TestSQLFilesFeature(t *testing.T) {
 			return os.WriteFile(name, []byte(strings.Repeat("a", mb<<20)), 0o600)
 		})
 		sc.Step(`^a working directory folder "([^"]*)"$`, func(name string) error { return os.Mkdir(name, 0o700) })
-		// the file is read by a command: wait for the ones still in flight
-		sc.Step(`^the file operation finishes$`, w.settle)
+		sc.Step(`^the file operation finishes$`, w.fileOperationFinishes)
 	})
+}
+
+// fileOperationFinishes waits for the file command, then lets what is left in flight come back.
+func (w *sqlFilesWorld) fileOperationFinishes() error {
+	if err := w.drain(func() bool { return !w.model.FileBusy() }, 10*time.Second); err != nil {
+		return err
+	}
+	return w.settle()
 }
 
 // workingDirectory makes a temporary directory holding the file the working directory.

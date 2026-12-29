@@ -139,6 +139,50 @@ func TestOpenFileResultOfAGoneConnectionIsDropped(t *testing.T) {
 	}
 }
 
+func TestFileBusyUntilEveryResultIsBack(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := sqlFile(t, dir, "a.sql", "SELECT 1")
+	m := filesModel(t, "files-busy")
+	if m.FileBusy() {
+		t.Fatal("busy before any file command")
+	}
+	results := func(m Model, typed string) (Model, tea.Msg) {
+		t.Helper()
+		m, cmd := m.startOpenFile(typed)
+		if cmd == nil || !m.FileBusy() {
+			t.Fatalf("%s: not busy after the start", typed)
+		}
+		return m, cmd()
+	}
+	for _, typed := range []string{path, path, filepath.Join(dir, "no.sql")} { // new tab, open tab, error
+		started, msg := results(m, typed)
+		if m = send(started, msg); m.FileBusy() {
+			t.Errorf("%s: still busy after its result", typed)
+		}
+	}
+	one, first := results(m, path)
+	two, second := results(one, path)
+	if got := send(two, first); !got.FileBusy() {
+		t.Error("idle with a result still to come")
+	} else if send(got, second).FileBusy() {
+		t.Error("still busy after both results")
+	}
+}
+
+func TestDroppedFileResultsEndTheBusyState(t *testing.T) {
+	t.Parallel()
+	m, cmd := filesModel(t, "files-busy-stale").startOpenFile(sqlFile(t, t.TempDir(), "a.sql", "SELECT 1"))
+	late := cmd().(fileOpenedMsg)
+	other := late
+	other.gen--
+	for name, got := range map[string]Model{"disconnected": send(presses(m, "space", "x"), late), "other connection": send(m, other)} {
+		if titles, _ := got.Tabs(); got.FileBusy() || len(titles) != 0 {
+			t.Errorf("%s: busy %v tabs %v", name, got.FileBusy(), titles)
+		}
+	}
+}
+
 func TestQueryNumbersIgnoreFileTabs(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

@@ -110,6 +110,7 @@ type Model struct {
 	state          *stateHolder // state.db, shared by the copies of the model
 	stateKey       string       // the open connection's key in state.db, "" without one
 	persistGen     int          // generation of the pending debounced save
+	fileBusy       int          // file commands started whose result has not come back
 	// register is what y and d keep for p: one for the session, shared by the tabs, in memory only
 	register *editor.Register
 }
