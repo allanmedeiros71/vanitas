@@ -14,6 +14,7 @@ const maxWidth = 80
 // The clauses the layout tells apart, named after their keyword.
 const (
 	clauseWith   = "WITH"
+	clauseInsert = "INSERT"
 	clauseInto   = "INTO"
 	clauseUpdate = "UPDATE"
 	clauseJoin   = "JOIN"
@@ -49,9 +50,13 @@ type frame struct {
 	isQuery        bool
 	query          int
 	clause         string
-	list           int // the list a ',' belongs to here, 0 for none
+	list           int  // the list a ',' belongs to here, 0 for none
+	updating       bool // in the tables of an UPDATE, joins included: its SET is still to come
 	between, cases int
 }
+
+// inserting reports whether the target of an INSERT is being read. MySQL allows it without INTO.
+func (f *frame) inserting() bool { return f.clause == clauseInsert || f.clause == clauseInto }
 
 // layout writes the tokens of one statement. Only the data statements get new lines; any other
 // one keeps its own.
@@ -59,7 +64,7 @@ func layout(toks []token) string {
 	first := slices.IndexFunc(toks, func(t token) bool { return !t.comment() })
 	if first >= 0 {
 		switch toks[first].kw {
-		case "SELECT", clauseWith, "INSERT", clauseUpdate, "DELETE":
+		case "SELECT", clauseWith, clauseInsert, clauseUpdate, "DELETE":
 			return reflow(toks)
 		}
 	}
@@ -180,7 +185,7 @@ func (a *analyzer) open(i int) {
 // columnList reports whether a '(' here holds a list of column names.
 func (a *analyzer) columnList() bool {
 	f, kw := a.top(), a.kwAt(a.prev)
-	return f.isQuery && (f.clause == clauseInto || kw == "USING" || f.clause == clauseWith && kw != "AS")
+	return f.isQuery && (f.inserting() || kw == "USING" || f.clause == clauseWith && kw != "AS")
 }
 
 func (a *analyzer) closeParen(i int) {
@@ -210,7 +215,7 @@ func (a *analyzer) keyword(i int) {
 		f.between++
 	case "AND", "OR":
 		a.boolean(i)
-	case "SELECT", "INSERT", clauseUpdate, "DELETE":
+	case "SELECT", clauseInsert, clauseUpdate, "DELETE":
 		a.verb(i)
 	default:
 		a.clause(i)
@@ -240,6 +245,10 @@ func (a *analyzer) enter(i int, clause string, brk bool, list int) {
 // verb handles the word a statement or a part of it starts with.
 func (a *analyzer) verb(i int) {
 	f, kw := a.top(), a.toks[i].kw
+	if j := a.next(i); kw == clauseInsert && j >= 0 && a.toks[j].is("(") {
+		return // MySQL's insert() function
+	}
+	f.updating = kw == clauseUpdate
 	mainOfWith := f.clause == clauseWith && a.prev >= 0 && a.toks[a.prev].is(")")
 	brk := mainOfWith || kw == "SELECT" && f.clause == clauseSetOp
 	list := 0
@@ -262,11 +271,12 @@ func (a *analyzer) clause(i int) {
 			a.enter(i, kw, true, a.newList())
 		}
 	case "VALUES":
-		if f.clause == clauseInto && a.kwAt(a.prev) != "DEFAULT" {
+		if f.inserting() && a.kwAt(a.prev) != "DEFAULT" {
 			a.enter(i, kw, true, a.newList())
 		}
 	case "SET":
-		if f.clause == clauseUpdate || f.clause == clauseInto {
+		if f.updating || f.inserting() {
+			f.updating = false
 			a.enter(i, kw, true, a.newList())
 		}
 	case "FROM":

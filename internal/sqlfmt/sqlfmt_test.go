@@ -91,6 +91,19 @@ var exact = []struct{ in, want string }{
 	},
 	{"insert into t default values", "INSERT INTO t DEFAULT VALUES"},
 	{"insert into t set a=1", "INSERT INTO t\nSET a = 1"},
+	{"insert t(a,b) values(1,2),(3,4)", "INSERT t(a, b)\nVALUES(1, 2), (3, 4)"},
+	{"insert t set a=1,b=2", "INSERT t\nSET a = 1, b = 2"},
+	{
+		"update t join u on u.id=t.id and u.x=1 set t.a=1,t.b=x and y where t.c=3",
+		"UPDATE t\nJOIN u ON u.id = t.id\n  AND u.x = 1\nSET t.a = 1, t.b = x AND y\nWHERE t.c = 3",
+	},
+	{
+		"update t left join u using(id) set t.a=1,t.b=2 where t.c=3",
+		"UPDATE t\nLEFT JOIN u USING(id)\nSET t.a = 1, t.b = 2\nWHERE t.c = 3",
+	},
+	// SET is a valid column name in Postgres: only the first one of an UPDATE is the clause
+	{"select 1 from t join u on set=1", "SELECT 1\nFROM t\nJOIN u ON SET = 1"},
+	{"update t set a=1 from u join v on set=1", "UPDATE t\nSET a = 1\nFROM u\nJOIN v ON SET = 1"},
 	{
 		"select exists(select 1 from b), 2",
 		"SELECT EXISTS(\n  SELECT 1\n  FROM b\n), 2",
@@ -148,6 +161,24 @@ func TestFormatBreaksEveryKindOfList(t *testing.T) {
 			"insert into t(" + x + "," + y + ") values(1),(2)",
 			"INSERT INTO t(" + x + ",\n  " + y + ")\nVALUES(1), (2)",
 		},
+		{
+			"insert t(" + x + "," + y + ") values(1),(2)",
+			"INSERT t(" + x + ",\n  " + y + ")\nVALUES(1), (2)",
+		},
+		{
+			"insert t values('" + x + "'),('" + y + "')",
+			"INSERT t\nVALUES('" + x + "'),\n  ('" + y + "')",
+		},
+		{
+			"update t join u on u.id=t.id set " + x + "=1," + y + "=2",
+			"UPDATE t\nJOIN u ON u.id = t.id\nSET " + x + " = 1,\n  " + y + " = 2",
+		},
+		{
+			"update t join u using(id) set " + x + "=1," + y + "=2",
+			"UPDATE t\nJOIN u USING(id)\nSET " + x + " = 1,\n  " + y + " = 2",
+		},
+		// MySQL's insert() is a function: its arguments are no column list
+		{"select insert(" + x + ",1,2," + y + "), 1", "SELECT INSERT(" + x + ", 1, 2, " + y + "),\n  1"},
 		{
 			"insert into t values('" + x + "'),('" + y + "')",
 			"INSERT INTO t\nVALUES('" + x + "'),\n  ('" + y + "')",
