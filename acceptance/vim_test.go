@@ -7,9 +7,8 @@ import (
 	"github.com/cucumber/godog"
 )
 
-// TestVimFeature runs the scenarios of the vim mode that exist so far.
 func TestVimFeature(t *testing.T) {
-	runFeatureTasks(t, "vim", []string{"@T-05-03"}, func(sc *godog.ScenarioContext) {
+	runFeature(t, "vim", func(sc *godog.ScenarioContext) {
 		w := &tuiWorld{}
 		sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
 			queryWorld(t, w)
@@ -22,6 +21,7 @@ func TestVimFeature(t *testing.T) {
 		})
 		registerTUISteps(sc, w)
 		registerQueryRunSteps(sc, w)
+		registerCompletionSteps(sc, w)
 		sc.Step(`^the popup lists "([^"]*)" with "([^"]*)"$`, w.popupLists)
 	})
 }

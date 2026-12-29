@@ -26,6 +26,10 @@ type compIntro struct {
 	fail  error
 	block chan struct{}
 	ended chan error
+	// release makes Columns wait until it is closed; objects and columns replace the defaults.
+	release chan struct{}
+	objects []db.Object
+	columns []db.ColumnInfo
 }
 
 func (f *compIntro) Databases(context.Context) ([]string, error) { return []string{"app"}, nil }
@@ -35,6 +39,9 @@ func (f *compIntro) Schemas(context.Context, string) ([]string, error) {
 }
 
 func (f *compIntro) Objects(context.Context, string, string) ([]db.Object, error) {
+	if f.objects != nil {
+		return f.objects, nil
+	}
 	return []db.Object{{Name: "users", Kind: db.ObjectTable}, {Name: "orders", Kind: db.ObjectTable}}, nil
 }
 
@@ -44,6 +51,12 @@ func (f *compIntro) Columns(ctx context.Context, _ db.ObjectRef) ([]db.ColumnInf
 		<-ctx.Done()
 		f.ended <- ctx.Err()
 		return nil, ctx.Err()
+	}
+	if f.release != nil {
+		<-f.release
+	}
+	if f.columns != nil {
+		return f.columns, f.fail
 	}
 	return []db.ColumnInfo{{Name: "email", DBType: "text"}}, f.fail
 }
@@ -69,7 +82,7 @@ var compIntros sync.Map
 type compDriver struct{}
 
 func (compDriver) Name() string             { return "compfake" }
-func (compDriver) Dialect() dialect.Dialect { return nil }
+func (compDriver) Dialect() dialect.Dialect { return dialect.Postgres() }
 func (compDriver) Open(_ context.Context, cfg db.Config) (db.Conn, error) {
 	v, _ := compIntros.Load(cfg.Name)
 	return compConn{intro: v.(*compIntro)}, nil

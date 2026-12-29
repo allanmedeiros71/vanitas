@@ -43,6 +43,7 @@ type cacheKey struct {
 // has a value receiver.
 type viewState struct {
 	vOff, hOff, height int
+	gutter, textW      int
 	key                cacheKey
 	cached             bool
 	classes            [][]uint8
@@ -63,7 +64,7 @@ func (m Model) View(width, height int, focused bool) string {
 	gw := max(3, len(strconv.Itoa(len(m.buf.lines))))
 	textW := max(1, width-gw-1)
 	vw := m.vw
-	vw.height = height
+	vw.height, vw.gutter, vw.textW = height, gw+1, textW
 	m.scroll(height, textW)
 	count := min(height, len(m.buf.lines)-vw.vOff)
 	classes := m.highlight(vw.vOff, count)
@@ -88,6 +89,19 @@ func (m Model) View(width, height int, focused bool) string {
 		out[row] = fitWidth(line, width)
 	}
 	return strings.Join(out, "\n")
+}
+
+// CellOf is the cell of p in the last drawn View, the line number gutter included; ok is false
+// when the line is not in the window. x is clamped to the text area.
+func (m Model) CellOf(p Pos) (x, y int, ok bool) {
+	p = m.buf.clamp(p)
+	vw := m.vw
+	y = p.Line - vw.vOff
+	if y < 0 || y >= vw.height {
+		return 0, 0, false
+	}
+	x = min(max(m.cellX(p.Line, p.Col)-vw.hOff, 0), vw.textW-1)
+	return vw.gutter + x, y, true
 }
 
 // fitWidth pads or cuts a styled line to exactly n cells.
