@@ -100,6 +100,7 @@ type Model struct {
 	formOpen       bool // the connection form replaces the picker
 	explorer       explorer.Model
 	explorerGen    int // generation of the current explorer; messages of another are ignored
+	completion     completionState
 	tabs           []workTab
 	driver         string // the driver name of the open connection
 	modal          modal  // the open modal overlay, when overlay is overlayModal
