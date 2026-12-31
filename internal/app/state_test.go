@@ -2,13 +2,16 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -353,6 +356,143 @@ func (r *logRecorder) Handle(_ context.Context, rec slog.Record) error {
 func (r *logRecorder) WithAttrs([]slog.Attr) slog.Handler { return r }
 func (r *logRecorder) WithGroup(string) slog.Handler      { return r }
 
+// withFile gives the active query tab a file, as opening one does, without touching the text. The
+// tabs are cloned so the model the test came from keeps its own.
+func withFile(m Model, path string) Model {
+	m.tabs = slices.Clone(m.tabs)
+	m.tabs[m.activeTab].q = m.tabs[m.activeTab].q.WithFile(path)
+	return m
+}
+
+// startedWithState starts the app on tg with state.db already holding bufs for it.
+func startedWithState(t *testing.T, tg conn.Target, bufs []state.Buffer) Model {
+	t.Helper()
+	opts := testOptions(t, "vanitas")
+	opts.Start.Target = &tg
+	s, err := state.Open(context.Background(), opts.Paths.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveBuffers(context.Background(), stateKey(tg.Conn), bufs); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m := sized(newTestModel(t, opts), 120, 40)
+	return runCmd(m, m.Init())
+}
+
+func TestANewPathAloneSchedulesASaveAndClosingTheTabRemovesTheRow(t *testing.T) {
+	t.Parallel()
+	m := queryModel(t, "st-path")
+	m = paste(m, "select 1")
+	m = tick(t, m, m.persistGen)
+	gen := m.persistGen
+	next := withFile(m, "/work/report.sql")
+	updated, cmd := next.afterUpdate(m, nil, nil)
+	next = updated.(Model)
+	if next.persistGen != gen+1 || cmd == nil {
+		t.Fatalf("generation %d after %d, cmd %v", next.persistGen, gen, cmd)
+	}
+	if got := savedBuffers(t, next); got[0].Path != "" {
+		t.Fatalf("saved before the tick: %+v", got)
+	}
+	next = tick(t, next, next.persistGen)
+	got := savedBuffers(t, next)
+	if len(got) != 1 || got[0].Path != "/work/report.sql" || got[0].Title != "report.sql" || got[0].Text != "select 1" {
+		t.Fatalf("saved %+v", got)
+	}
+	next = presses(next, "alt+3", "X")
+	if err := next.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := savedBuffers(t, next); len(got) != 0 {
+		t.Fatalf("still saved %+v", got)
+	}
+}
+
+func TestARestoredTabKeepsItsFileWithoutReadingIt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	other := filepath.Join(dir, "other.sql")
+	if err := os.WriteFile(other, []byte("not the buffer"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(other, past, past); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{
+		"existing": other,
+		"missing":  filepath.Join(dir, "gone.sql"),
+	} {
+		m := startedWithState(t, tabTarget("st-file-"+name, ""), []state.Buffer{
+			{Title: "query 1", Text: "select 'saved'", Path: path, Active: true},
+		})
+		titles, _ := m.Tabs()
+		if len(titles) != 1 || titles[0] != filepath.Base(path) {
+			t.Fatalf("%s: tabs %v", name, titles)
+		}
+		if text, _ := m.EditorText(); text != "select 'saved'" {
+			t.Errorf("%s: editor %q", name, text)
+		}
+		if got := m.snapshot(); got[0].Path != path {
+			t.Errorf("%s: snapshot path %q", name, got[0].Path)
+		}
+	}
+	if got, _ := os.ReadFile(other); string(got) != "not the buffer" {
+		t.Errorf("file content %q", got)
+	}
+	if fi, err := os.Stat(other); err != nil || !fi.ModTime().Equal(past) {
+		t.Errorf("file mtime %v, %v", fi, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "gone.sql")); !os.IsNotExist(err) {
+		t.Errorf("the missing file was created: %v", err)
+	}
+}
+
+func TestAnEscapeInARestoredPathIsDrawnEscaped(t *testing.T) {
+	t.Parallel()
+	m := startedWithState(t, tabTarget("st-esc", ""), []state.Buffer{
+		{Title: "query 1", Path: "/work/a\x1b]52;c;x.sql", Active: true},
+	})
+	if raw := m.View().Content; strings.Contains(raw, "\x1b]52") {
+		t.Fatalf("the screen holds a raw OSC 52:\n%q", raw)
+	}
+}
+
+func TestAVersion1StateDBWithoutBuffersIsReportedAndTabsStillOpen(t *testing.T) {
+	t.Parallel()
+	tg := tabTarget("st-v1", "")
+	opts := testOptions(t, "vanitas")
+	opts.Start.Target = &tg
+	raw, err := sql.Open("sqlite", opts.Paths.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"CREATE TABLE history (id INTEGER)", "PRAGMA user_version = 1"} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = raw.Close()
+	m := sized(newTestModel(t, opts), 120, 40)
+	m = runCmd(m, m.Init())
+	if !strings.Contains(screen(m), "could not open state.db") {
+		t.Fatalf("no warning:\n%s", screen(m))
+	}
+	m = send(m, ctrlKey('t'))
+	m = paste(m, "select 1")
+	m = tick(t, m, m.persistGen)
+	if titles, _ := m.Tabs(); len(titles) != 1 {
+		t.Fatalf("tabs %v", titles)
+	}
+	if strings.Count(m.status, "could not open state.db") > 1 {
+		t.Fatalf("status %q", m.status)
+	}
+}
+
 // Not parallel: it replaces the default logger, and the parallel tests only start after it ends.
 func TestNothingSensitiveReachesTheDebugLog(t *testing.T) {
 	rec := &logRecorder{}
@@ -361,6 +501,7 @@ func TestNothingSensitiveReachesTheDebugLog(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(old) })
 
 	m := queryModel(t, "st-log")
+	m = withFile(m, "/work/zz-path-zz.sql")
 	m = paste(m, "select 'zz-secret-sql-zz'")
 	m = send(m, ctrlKey('r'))
 	m = tick(t, m, m.persistGen)
@@ -385,7 +526,7 @@ func TestNothingSensitiveReachesTheDebugLog(t *testing.T) {
 		t.Fatal("the logRecorder saw no record: the test checks nothing")
 	}
 	for _, l := range rec.logs {
-		for _, bad := range []string{"zz-secret-sql-zz", "zz-second-zz"} {
+		for _, bad := range []string{"zz-secret-sql-zz", "zz-second-zz", "zz-path-zz"} {
 			if strings.Contains(l, bad) {
 				t.Errorf("the log holds %q: %s", bad, l)
 			}
