@@ -33,8 +33,8 @@ type Store struct{ db *sql.DB }
 type Buffer struct {
 	Title     string // "query 2"
 	Text      string
-	Line, Col int  // cursor, 0-based line and rune column
-	Active    bool // the active (or most recent) query tab
+	Line, Col int    // cursor, 0-based line and rune column
+	Active    bool   // the active (or most recent) query tab
 	Path      string // absolute path of the tab's file, "" = none
 }
 
@@ -80,27 +80,28 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	// waits for the first one and then finds the file already migrated.
 	return inTx(ctx, db, func(tx *sql.Tx) error {
 		var version, objects int
-		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		if err := tx.QueryRowContext(ctx,
+			"SELECT (SELECT user_version FROM pragma_user_version), count(*) FROM sqlite_schema").Scan(&version, &objects); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects); err != nil {
-			return err
-		}
+		var steps []string
 		switch {
 		case version == SchemaVersion:
 			return nil
 		case version == 0 && objects == 0:
-			if _, err := tx.ExecContext(ctx, schemaV1); err != nil {
-				return err
-			}
+			steps = append(steps, schemaV1)
 		case version != 1:
 			return fmt.Errorf("unknown schema version %d", version)
 		}
-		if _, err := tx.ExecContext(ctx, "ALTER TABLE buffers ADD COLUMN path TEXT NOT NULL DEFAULT ''"); err != nil {
-			return err
+		// Step 1 -> 2 runs after the empty file got schemaV1, so both end with the same schema.
+		steps = append(steps, "ALTER TABLE buffers ADD COLUMN path TEXT NOT NULL DEFAULT ''",
+			fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion))
+		for _, s := range steps {
+			if _, err := tx.ExecContext(ctx, s); err != nil {
+				return err
+			}
 		}
-		_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion))
-		return err
+		return nil
 	})
 }
 

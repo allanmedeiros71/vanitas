@@ -16,7 +16,7 @@ func TestARestoredPathThatIsAFIFODoesNotBlock(t *testing.T) {
 	t.Parallel()
 	fifo := filepath.Join(t.TempDir(), "pipe.sql")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Skipf("no FIFO here: %v", err)
+		t.Fatalf("mkfifo: %v", err)
 	}
 	done := make(chan *Model, 1)
 	go func() {
