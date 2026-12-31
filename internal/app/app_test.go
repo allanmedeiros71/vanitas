@@ -236,24 +236,18 @@ func TestPlaceholderEditorHasNoNormalKeys(t *testing.T) {
 	}
 }
 
-func TestPhase5LeaderEntriesDoNothingYet(t *testing.T) {
+func TestLeaderSaveFileAsksWhereOnlyInAQueryTab(t *testing.T) {
 	t.Parallel()
-	for name, m := range map[string]Model{
-		"no query tab": sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40),
-		"query tab":    queryModel(t, "leader-phase5"),
-	} {
-		if name == "query tab" {
-			m = presses(m, "alt+1")
-		}
-		for _, k := range []string{"w"} {
-			open := presses(m, "space")
-			if !strings.Contains(screen(open), "format SQL") {
-				t.Fatalf("%s: leader not open:\n%s", name, screen(open))
-			}
-			if got := presses(open, k); screen(got) != screen(m) {
-				t.Errorf("%s: ␣ %s changed the screen:\n%s", name, k, screen(got))
-			}
-		}
+	none := presses(sized(newTestModel(t, testOptions(t, "vanitas")), 120, 40), "space", "w")
+	if none.status != "no query tab" || strings.Contains(screen(none), "Save SQL file") {
+		t.Errorf("no query tab: status %q:\n%s", none.status, screen(none))
+	}
+	open := presses(queryModel(t, "leader-save"), "esc", "space")
+	if !strings.Contains(screen(open), "format SQL") {
+		t.Fatalf("leader not open:\n%s", screen(open))
+	}
+	if got := presses(open, "w"); !strings.Contains(screen(got), "Save SQL file") {
+		t.Errorf("no prompt:\n%s", screen(got))
 	}
 }
 

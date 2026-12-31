@@ -113,6 +113,7 @@ type Model struct {
 	stateKey       string       // the open connection's key in state.db, "" without one
 	persistGen     int          // generation of the pending debounced save
 	fileBusy       int          // file commands started whose result has not come back
+	pendingSave    *pendingSave // the save the overwrite question is about
 	externalOpen   bool         // the external editor was asked for and has not come back
 	// register is what y and d keep for p: one for the session, shared by the tabs, in memory only
 	register *editor.Register
@@ -247,7 +248,7 @@ func (m Model) footer() string {
 	case m.overlay == overlayModal:
 		scopes = []keymap.Scope{m.modal.Scope()}
 	case m.overlay == overlayConfirm:
-		return help.RenderFooter(confirmFooter(reg.Bindings(keymap.ScopeConfirm)), m.width, m.st)
+		return help.RenderFooter(confirmFooter(m.confirming, reg.Bindings(keymap.ScopeConfirm)), m.width, m.st)
 	case m.formOpen:
 		scopes = []keymap.Scope{keymap.ScopeConnForm}
 	case m.pickerOpen:

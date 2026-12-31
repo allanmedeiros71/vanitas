@@ -717,6 +717,7 @@ func registerTUISteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	sc.Step(`^I type `+text+`$`, w.typeText)
 	sc.Step(`^the screen shows `+text+`$`, w.showsText)
 	sc.Step(`^the screen does not show `+text+`$`, w.notShows)
+	sc.Step(`^the confirm dialog asks `+text+`$`, w.shows)
 	sc.Step(`^the status bar contains `+text+`$`, w.statusShows)
 	sc.Step(`^the explorer shows `+text+`$`, w.explorerShows)
 	sc.Step(`^the explorer does not show `+text+`$`, w.explorerLacks)

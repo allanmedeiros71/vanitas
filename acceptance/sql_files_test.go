@@ -3,6 +3,7 @@ package acceptance
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +20,7 @@ type sqlFilesWorld struct {
 }
 
 func TestSQLFilesFeature(t *testing.T) {
-	runFeatureTasks(t, "sql_files", []string{"@T-05-08", "@T-05-10"}, func(sc *godog.ScenarioContext) {
+	runFeature(t, "sql_files", func(sc *godog.ScenarioContext) {
 		w := &sqlFilesWorld{}
 		sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
 			queryWorld(t, &w.tuiWorld)
@@ -47,6 +48,19 @@ func TestSQLFilesFeature(t *testing.T) {
 		})
 		sc.Step(`^a working file "([^"]*)" of (\d+) MB$`, func(name string, mb int) error {
 			return os.WriteFile(name, []byte(strings.Repeat("a", mb<<20)), 0o600)
+		})
+		sc.Step(`^the working file "([^"]*)" contains "([^"]*)"$`, workingFileContains)
+		sc.Step(`^the working file "([^"]*)" has mode 0640$`, w.workingFileMode)
+		sc.Step(`^a working symlink "([^"]*)" to "([^"]*)"$`, func(link, target string) error { return os.Symlink(target, link) })
+		sc.Step(`^the working file "([^"]*)" is still a symlink$`, func(name string) error {
+			info, err := os.Lstat(name)
+			if err != nil {
+				return err
+			}
+			if info.Mode()&os.ModeSymlink == 0 {
+				return fmt.Errorf("%s is no longer a symlink (%v)", name, info.Mode())
+			}
+			return nil
 		})
 		sc.Step(`^a working directory folder "([^"]*)"$`, func(name string) error { return os.Mkdir(name, 0o700) })
 		sc.Step(`^the file operation finishes$`, w.fileOperationFinishes)
@@ -81,6 +95,34 @@ func writeVersion1State(path, conn, text string) error {
 	}
 	_, err = db.Exec("INSERT INTO buffers VALUES (?, 0, 'query 1', ?, 0, 0, 1)", conn, text)
 	return err
+}
+
+// workingFileContains checks that the whole content of the file is text.
+func workingFileContains(name, text string) error {
+	got, err := os.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	if string(got) != text {
+		return fmt.Errorf("%s holds %q, want %q", name, got, text)
+	}
+	return nil
+}
+
+// workingFileMode sets the mode before vanitas starts and checks it afterwards.
+func (w *sqlFilesWorld) workingFileMode(name string) error {
+	const want = os.FileMode(0o640)
+	if !w.started {
+		return os.Chmod(name, want)
+	}
+	info, err := os.Stat(name)
+	if err != nil {
+		return err
+	}
+	if got := info.Mode().Perm(); got != want {
+		return fmt.Errorf("%s has mode %o, want %o", name, got, want)
+	}
+	return nil
 }
 
 // fileOperationFinishes waits for the file command, then lets what is left in flight come back.
