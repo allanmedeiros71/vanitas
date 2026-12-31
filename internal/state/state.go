@@ -15,7 +15,7 @@ import (
 )
 
 // SchemaVersion is the PRAGMA user_version of the schema this package creates and reads.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 const schemaV1 = `
 CREATE TABLE buffers (conn TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL,
@@ -33,8 +33,9 @@ type Store struct{ db *sql.DB }
 type Buffer struct {
 	Title     string // "query 2"
 	Text      string
-	Line, Col int  // cursor, 0-based line and rune column
-	Active    bool // the active (or most recent) query tab
+	Line, Col int    // cursor, 0-based line and rune column
+	Active    bool   // the active (or most recent) query tab
+	Path      string // absolute path of the tab's file, "" = none
 }
 
 // Open opens the state database at path, creating the directory (0700) and an empty file
@@ -54,7 +55,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, fmt.Errorf("state.db: %w", err)
 	}
 	u := (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()
-	db, err := sql.Open("sqlite", "file:"+u+"?mode=rw&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", "file:"+u+"?mode=rw&_txlock=immediate&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("state.db: %w", err)
 	}
@@ -72,22 +73,35 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("state.db: %w", err)
 	}
-	var objects int
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects); err != nil {
-		return fmt.Errorf("state.db: %w", err)
-	}
 	if version == SchemaVersion {
 		return nil
 	}
-	if version != 0 || objects != 0 {
-		return fmt.Errorf("state.db: unknown schema version %d", version)
-	}
+	// The version is read again under the write lock: a second process that started together
+	// waits for the first one and then finds the file already migrated.
 	return inTx(ctx, db, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, schemaV1); err != nil {
+		var version, objects int
+		if err := tx.QueryRowContext(ctx,
+			"SELECT (SELECT user_version FROM pragma_user_version), count(*) FROM sqlite_schema").Scan(&version, &objects); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion))
-		return err
+		var steps []string
+		switch {
+		case version == SchemaVersion:
+			return nil
+		case version == 0 && objects == 0:
+			steps = append(steps, schemaV1)
+		case version != 1:
+			return fmt.Errorf("unknown schema version %d", version)
+		}
+		// Step 1 -> 2 runs after the empty file got schemaV1, so both end with the same schema.
+		steps = append(steps, "ALTER TABLE buffers ADD COLUMN path TEXT NOT NULL DEFAULT ''",
+			fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion))
+		for _, s := range steps {
+			if _, err := tx.ExecContext(ctx, s); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -122,8 +136,8 @@ func (s *Store) SaveBuffers(ctx context.Context, conn string, bufs []Buffer) err
 				active = 1
 			}
 			if _, err := tx.ExecContext(ctx,
-				"INSERT INTO buffers (conn, position, title, content, cursor_line, cursor_col, active) VALUES (?, ?, ?, ?, ?, ?, ?)",
-				conn, i, b.Title, b.Text, b.Line, b.Col, active); err != nil {
+				"INSERT INTO buffers (conn, position, title, content, cursor_line, cursor_col, active, path) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+				conn, i, b.Title, b.Text, b.Line, b.Col, active, b.Path); err != nil {
 				return err
 			}
 		}
@@ -134,7 +148,7 @@ func (s *Store) SaveBuffers(ctx context.Context, conn string, bufs []Buffer) err
 // LoadBuffers returns the buffers of conn in saved order.
 func (s *Store) LoadBuffers(ctx context.Context, conn string) ([]Buffer, error) {
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT title, content, cursor_line, cursor_col, active FROM buffers WHERE conn = ? ORDER BY position", conn)
+		"SELECT title, content, cursor_line, cursor_col, active, path FROM buffers WHERE conn = ? ORDER BY position", conn)
 	if err != nil {
 		return nil, fmt.Errorf("state.db: %w", err)
 	}
@@ -143,7 +157,7 @@ func (s *Store) LoadBuffers(ctx context.Context, conn string) ([]Buffer, error) 
 	for rows.Next() {
 		var b Buffer
 		var active int
-		if err := rows.Scan(&b.Title, &b.Text, &b.Line, &b.Col, &active); err != nil {
+		if err := rows.Scan(&b.Title, &b.Text, &b.Line, &b.Col, &active, &b.Path); err != nil {
 			return nil, fmt.Errorf("state.db: %w", err)
 		}
 		b.Active = active != 0

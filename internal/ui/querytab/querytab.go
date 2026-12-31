@@ -3,6 +3,8 @@
 package querytab
 
 import (
+	"path/filepath"
+
 	"github.com/allanmedeiros71/vanitas/internal/db"
 	"github.com/allanmedeiros71/vanitas/internal/db/dialect"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
@@ -27,7 +29,8 @@ const editorPlaceholder = "-- write SQL, ctrl+enter to run"
 // Config is what New needs.
 type Config struct {
 	ID       int
-	Title    string // "query 3"
+	Title    string // "query 3", or the name of the file
+	File     string // absolute path of the tab's file, "" = none
 	Conn     db.Conn
 	Database string // "" = connected database (D-56)
 	Dialect  dialect.Dialect
@@ -36,6 +39,10 @@ type Config struct {
 	Registry *keymap.Registry
 	Text     string // restored content
 	Cursor   editor.Pos
+
+	Vim         bool             // the editor has vim modes
+	StartNormal bool             // with Vim, start in NORMAL instead of INSERT
+	Register    *editor.Register // shared by the tabs of a session
 }
 
 // Model is a query tab.
@@ -63,8 +70,12 @@ func New(cfg Config) Model {
 	}
 	ed := editor.New(editor.Config{
 		Dialect: name, Styles: cfg.Styles, Registry: cfg.Registry, Placeholder: editorPlaceholder,
+		Vim: cfg.Vim, Register: cfg.Register,
 	})
 	ed = ed.SetText(cfg.Text).SetCursor(cfg.Cursor)
+	if cfg.StartNormal {
+		ed = ed.SetMode(editor.ModeNormal) // no effect without vim
+	}
 	return Model{cfg: cfg, ed: ed, r: &runner{}, dname: name}
 }
 
@@ -73,6 +84,18 @@ func (m Model) ID() int { return m.cfg.ID }
 
 // Title is the tab title.
 func (m Model) Title() string { return m.cfg.Title }
+
+// File is the absolute path of the tab's file, "" when it has none.
+func (m Model) File() string { return m.cfg.File }
+
+// WithFile gives the tab the file at path, which names it.
+func (m Model) WithFile(path string) Model {
+	m.cfg.File, m.cfg.Title = path, filepath.Base(path)
+	return m
+}
+
+// Database is the database the tab's session opens in; "" is the connected one.
+func (m Model) Database() string { return m.cfg.Database }
 
 // Editor returns the editor.
 func (m Model) Editor() editor.Model { return m.ed }

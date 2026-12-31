@@ -36,5 +36,5 @@ vanitas ─ conn: $DIR/seed.db ─ db: seed.db
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 ╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
-                                                                                                                        
+INSERT                                                                                                                  
 ctrl+enter run  alt+enter run all  ctrl+c cancel  ctrl+h history  ctrl+p search  alt+3 results                          

@@ -166,6 +166,7 @@ type tabSig struct {
 	id     int
 	ver    uint64
 	active bool
+	file   string
 }
 
 // queryTabs lists the query tabs in tab order with the one that counts as active: the active tab,
@@ -191,7 +192,7 @@ func (m Model) signature() []tabSig {
 	tabs, active := m.queryTabs()
 	out := make([]tabSig, len(tabs))
 	for i, q := range tabs {
-		out[i] = tabSig{q.ID(), q.Editor().Version(), i == active}
+		out[i] = tabSig{q.ID(), q.Editor().Version(), i == active, q.File()}
 	}
 	return out
 }
@@ -202,7 +203,7 @@ func (m Model) snapshot() []state.Buffer {
 	out := make([]state.Buffer, len(tabs))
 	for i, q := range tabs {
 		c := q.Editor().Cursor()
-		out[i] = state.Buffer{Title: q.Title(), Text: q.Editor().Text(), Line: c.Line, Col: c.Col, Active: i == active}
+		out[i] = state.Buffer{Title: q.Title(), Text: q.Editor().Text(), Line: c.Line, Col: c.Col, Active: i == active, Path: q.File()}
 	}
 	return out
 }
@@ -338,9 +339,17 @@ func (m Model) restoredConfig(id int, b state.Buffer) querytab.Config {
 		Registry: m.registry(),
 		Text:     b.Text,
 		Cursor:   editor.Pos{Line: b.Line, Col: b.Col},
+
+		Vim:         m.opts.Settings.VimMode,
+		StartNormal: true,
+		Register:    m.register,
 	}
 	if d, ok := db.Lookup(m.driver); ok {
 		cfg.Dialect = d.Dialect()
+	}
+	if b.Path != "" {
+		// the file is neither read nor checked: the buffer comes from state.db (S-05-10)
+		cfg.File, cfg.Title = b.Path, filepath.Base(b.Path)
 	}
 	return cfg
 }

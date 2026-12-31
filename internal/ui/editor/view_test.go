@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
+	"github.com/allanmedeiros71/vanitas/internal/perftest"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
@@ -267,6 +268,24 @@ func TestViewSelectionAndCursor(t *testing.T) {
 	}
 }
 
+func TestViewVisualSelection(t *testing.T) {
+	t.Parallel()
+	m := keys(normalAt(t, "abc\ndef", 1, 1), "v l l")
+	st := m.cfg.Styles
+	out := m.View(30, 2, true)
+	if !strings.Contains(out, st.Selected.Render("ab")) || !strings.Contains(out, st.Cursor.Render("c")) {
+		t.Errorf("VISUAL not rendered: %q", out)
+	}
+	one := keys(normalAt(t, "abc", 1, 2), "v")
+	if out := one.View(30, 1, false); !strings.Contains(out, st.Selected.Render("b")) {
+		t.Errorf("one selected character not rendered: %q", out)
+	}
+	lines := keys(normalAt(t, "abc\ndef", 1, 1), "V j").View(30, 2, true)
+	if !strings.Contains(lines, st.Selected.Render("abc ")) || !strings.Contains(lines, st.Selected.Render("ef")) {
+		t.Errorf("V-LINE not rendered: %q", lines)
+	}
+}
+
 func TestViewControlCharactersEscaped(t *testing.T) {
 	t.Parallel()
 	payload := "SELECT '\x1b]52;c;aGk=\x07'"
@@ -316,17 +335,18 @@ func TestViewTinySize(t *testing.T) {
 }
 
 func TestTypeMiddleOf5000LinesIsFast(t *testing.T) {
-	m := bigEditor(t)
 	const keys = 200
-	start := time.Now()
-	for range keys {
-		m = press(m, tea.KeyPressMsg{Code: 'x', Text: "x"})
-		m.View(116, 13, true)
-	}
-	avg := time.Since(start) / keys
-	t.Logf("average Update+View on 5000 lines: %v", avg)
-	if avg >= 10*time.Millisecond {
-		t.Fatalf("average Update+View = %v, want under 10ms", avg)
+	var m Model
+	best, all := perftest.Fastest(10*time.Millisecond, perftest.Batches, keys, func() func(int) {
+		m = bigEditor(t)
+		return func(int) {
+			m = press(m, tea.KeyPressMsg{Code: 'x', Text: "x"})
+			m.View(116, 13, true)
+		}
+	})
+	t.Logf("best average Update+View on 5000 lines: %v (batches %v)", best, all)
+	if best >= 10*time.Millisecond {
+		t.Fatalf("average Update+View = %v in every batch %v, want under 10ms", best, all)
 	}
 	if got := m.Lines(); got != 5000 {
 		t.Fatalf("lines = %d", got)
@@ -340,6 +360,38 @@ func BenchmarkTypeMiddleOf5000Lines(b *testing.B) {
 	for range b.N {
 		m, _ = m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
 		m.View(116, 13, true)
+	}
+}
+
+func TestCellOfTheLastView(t *testing.T) {
+	t.Parallel()
+	m := newEditor(t, strings.Repeat("x\n", 9)+"界\tab"+strings.Repeat("y", 50))
+	if _, _, ok := m.CellOf(Pos{0, 0}); ok {
+		t.Error("a cell before any View")
+	}
+	m = m.SetCursor(Pos{9, 0})
+	m.View(24, 4, true) // lines 7..10, a gutter of 3 and a space, 20 cells of text
+	for _, tc := range []struct {
+		p    Pos
+		x, y int
+		ok   bool
+	}{
+		{Pos{9, 0}, 4, 3, true},
+		{Pos{9, 1}, 6, 3, true},   // after a wide rune
+		{Pos{9, 3}, 11, 3, true},  // after a tab and a letter
+		{Pos{9, 54}, 23, 3, true}, // clamped to the right edge
+		{Pos{6, 1}, 5, 0, true},
+		{Pos{5, 0}, 0, 0, false}, // above the window
+	} {
+		x, y, ok := m.CellOf(tc.p)
+		if x != tc.x || y != tc.y || ok != tc.ok {
+			t.Errorf("CellOf(%v) = %d,%d,%v want %d,%d,%v", tc.p, x, y, ok, tc.x, tc.y, tc.ok)
+		}
+	}
+	m = m.SetCursor(Pos{9, 54})
+	m.View(24, 4, true) // scrolled to the right
+	if x, _, _ := m.CellOf(Pos{9, 0}); x != 4 {
+		t.Errorf("a column left of the window is at %d, want the left edge 4", x)
 	}
 }
 

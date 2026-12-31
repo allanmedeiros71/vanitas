@@ -22,6 +22,7 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/app"
 	"github.com/allanmedeiros71/vanitas/internal/cli"
 	"github.com/allanmedeiros71/vanitas/internal/config"
+	"github.com/allanmedeiros71/vanitas/internal/ui/completion"
 )
 
 const goldenDir = "../testdata/golden"
@@ -44,11 +45,18 @@ type shellWorld struct {
 	closeLogs func()
 	raw       []string // payloads of the tea.RawMsg the app asked to write to the terminal
 	closed    bool     // the current model was closed
+	// editorRuns counts the runs of the external editor that came back.
+	editorRuns int
 
 	// asyncAfter, when set, parks a command that takes longer in background (see run); zero
 	// runs every command to the end inside the key press.
 	asyncAfter time.Duration
 	background []chan tea.Msg
+
+	// loadDelay holds back every completion.LoadedMsg, in its command goroutine, until it passes
+	// or scenarioEnded is closed.
+	loadDelay     time.Duration
+	scenarioEnded chan struct{}
 }
 
 func (w *shellWorld) setEnv(name, value string) {
@@ -143,7 +151,17 @@ func (w *shellWorld) run(cmd tea.Cmd) error {
 		return w.handle(cmd())
 	}
 	done := make(chan tea.Msg, 1)
-	go func() { done <- cmd() }()
+	delay, ended := w.loadDelay, w.scenarioEnded
+	go func() {
+		msg := cmd()
+		if _, ok := msg.(completion.LoadedMsg); ok && delay > 0 {
+			select {
+			case <-time.After(delay):
+			case <-ended:
+			}
+		}
+		done <- msg
+	}()
 	select {
 	case msg := <-done:
 		return w.handle(msg)
@@ -213,6 +231,11 @@ func (w *shellWorld) handle(msg tea.Msg) error {
 		// what the program would write straight to the terminal
 		w.raw = append(w.raw, fmt.Sprint(msg.Msg))
 		return nil
+	case app.ExternalEditorMsg:
+		// the program would suspend the terminal; here the editor needs none
+		done := msg.Done(msg.Cmd.Run())
+		w.editorRuns++
+		return w.handle(done)
 	default:
 		return w.send(msg)
 	}

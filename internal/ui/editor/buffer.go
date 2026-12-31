@@ -108,8 +108,11 @@ func before(a, b Pos) bool {
 }
 
 // step is one undo step: what was removed and inserted at a position, and the cursor around it.
+// u and ctrl+r in NORMAL take every step of a group and put the cursor at the home of the first.
 type step struct {
 	at              Pos
 	removed, insert string
 	before, after   Pos
+	group           uint64
+	home            Pos
 }

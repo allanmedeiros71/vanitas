@@ -81,24 +81,28 @@ func (w *tuiWorld) bigDatabase(file string, count int, first, _ string) error {
 }
 
 func (w *tuiWorld) typeMeasured(s string) error {
-	w.keystroke = nil
 	for _, r := range s {
-		// the time is the update and the render; the command it returns (the debounced save of
-		// the buffer waits a second) is run after the measure, as the program runs it in background
-		start := time.Now()
-		next, cmd := w.model.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
-		m, ok := next.(app.Model)
-		if !ok {
-			return fmt.Errorf("model type %T", next)
-		}
-		w.model = m
-		_ = w.screen()
-		w.keystroke = append(w.keystroke, time.Since(start))
-		if err := w.run(cmd); err != nil {
+		if err := w.measureKey(tea.KeyPressMsg{Code: r, Text: string(r)}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// measureKey sends k and adds its time to w.keystroke. The time is the update and the render; the
+// command it returns (the debounced save of the buffer waits a second) is run after the measure,
+// as the program runs it in background.
+func (w *tuiWorld) measureKey(k tea.KeyPressMsg) error {
+	start := time.Now()
+	next, cmd := w.model.Update(k)
+	m, ok := next.(app.Model)
+	if !ok {
+		return fmt.Errorf("model type %T", next)
+	}
+	w.model = m
+	_ = w.screen()
+	w.keystroke = append(w.keystroke, time.Since(start))
+	return w.run(cmd)
 }
 
 func (w *tuiWorld) keystrokesWithin(ms int) error {
@@ -713,6 +717,7 @@ func registerTUISteps(sc *godog.ScenarioContext, w *tuiWorld) {
 	sc.Step(`^I type `+text+`$`, w.typeText)
 	sc.Step(`^the screen shows `+text+`$`, w.showsText)
 	sc.Step(`^the screen does not show `+text+`$`, w.notShows)
+	sc.Step(`^the confirm dialog asks `+text+`$`, w.shows)
 	sc.Step(`^the status bar contains `+text+`$`, w.statusShows)
 	sc.Step(`^the explorer shows `+text+`$`, w.explorerShows)
 	sc.Step(`^the explorer does not show `+text+`$`, w.explorerLacks)

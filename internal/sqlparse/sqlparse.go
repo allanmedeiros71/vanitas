@@ -117,17 +117,17 @@ func scan(sql string, k dialectKind) []segment {
 	cur := segment{first: -1}
 	for i := 0; i < len(sql); {
 		c := sql[i]
-		switch c {
-		case ';':
+		switch {
+		case c == ';':
 			cur.end = i + 1
 			segs = append(segs, cur)
 			cur = segment{start: i + 1, first: -1}
 			i++
-		case ' ', '\t', '\n', '\r', '\f', '\v':
+		case isSpace(c):
 			i++
 		default:
-			next, comment := token(sql, i, k)
-			if !comment {
+			next, kind, _ := token(sql, i, k)
+			if kind != TokenComment {
 				if cur.first < 0 {
 					cur.first = i
 				}
@@ -140,63 +140,72 @@ func scan(sql string, k dialectKind) []segment {
 	return append(segs, cur)
 }
 
-// token lexes what starts at i and returns where it ends and whether it is a comment. Anything
-// unterminated runs to the end of the buffer.
-func token(sql string, i int, k dialectKind) (int, bool) {
+// token lexes what starts at i and returns where it ends, what it is and whether it is closed.
+// Anything unterminated runs to the end of the buffer; a byte that hides nothing is TokenPunct.
+func token(sql string, i int, k dialectKind) (int, TokenKind, bool) {
 	c := sql[i]
 	switch c {
 	case '\'':
-		return skipQuoted(sql, i, '\'', k == kindMySQL), false
+		end, closed := skipQuoted(sql, i, '\'', k == kindMySQL)
+		return end, TokenString, closed
 	case '"':
-		return skipQuoted(sql, i, '"', k == kindMySQL), false
+		end, closed := skipQuoted(sql, i, '"', k == kindMySQL)
+		if k == kindMySQL {
+			return end, TokenString, closed
+		}
+		return end, TokenQuotedIdent, closed
 	case '`':
 		if k != kindPostgres {
-			return skipQuoted(sql, i, '`', false), false
+			end, closed := skipQuoted(sql, i, '`', false)
+			return end, TokenQuotedIdent, closed
 		}
 	case '[':
 		if k == kindSQLite {
-			return skipBracket(sql, i), false
+			end, closed := skipBracket(sql, i)
+			return end, TokenQuotedIdent, closed
 		}
 	case '#', '-', '/':
-		if end, ok := comment(sql, i, k); ok {
-			return end, true
+		if end, closed, ok := comment(sql, i, k); ok {
+			return end, TokenComment, closed
 		}
 	case 'E', 'e', '$':
 		if k == kindPostgres {
-			return postgresLiteral(sql, i), false
+			return postgresLiteral(sql, i)
 		}
 	}
-	return i + 1, false
+	return i + 1, TokenPunct, true
 }
 
 // postgresLiteral lexes an `E'...'` string or a dollar-quoted span at i, or just the byte at i
 // when it starts neither (they must not follow a letter, digit or '_').
-func postgresLiteral(sql string, i int) int {
+func postgresLiteral(sql string, i int) (int, TokenKind, bool) {
 	if wordByte(sql, i-1) {
-		return i + 1
+		return i + 1, TokenPunct, true
 	}
 	if sql[i] == '$' {
-		if end, ok := skipDollar(sql, i); ok {
-			return end
+		if end, closed, ok := skipDollar(sql, i); ok {
+			return end, TokenString, closed
 		}
 	} else if i+1 < len(sql) && sql[i+1] == '\'' {
-		return skipQuoted(sql, i+1, '\'', true)
+		end, closed := skipQuoted(sql, i+1, '\'', true)
+		return end, TokenString, closed
 	}
-	return i + 1
+	return i + 1, TokenPunct, true
 }
 
-// comment skips the comment that starts at i, if one does.
-func comment(sql string, i int, k dialectKind) (int, bool) {
+// comment skips the comment that starts at i, if one does. A line comment is always closed.
+func comment(sql string, i int, k dialectKind) (end int, closed, ok bool) {
 	switch sql[i] {
 	case '#':
-		return skipLine(sql, i), k == kindMySQL
+		return skipLine(sql, i), true, k == kindMySQL
 	case '-':
-		return skipLine(sql, i), lineComment(sql, i, k)
+		return skipLine(sql, i), true, lineComment(sql, i, k)
 	}
 	if i+1 < len(sql) && sql[i+1] == '*' {
-		return skipBlock(sql, i, k == kindPostgres), true
+		end, closed = skipBlock(sql, i, k == kindPostgres)
+		return end, closed, true
 	}
-	return 0, false
+	return 0, false, false
 }
 
 func lineComment(sql string, i int, k dialectKind) bool {
@@ -223,8 +232,8 @@ func wordByte(sql string, i int) bool {
 }
 
 // skipQuoted skips a span opened by q at i, with a doubled q as the escape and, when
-// backslash is set, `\` escaping the next byte.
-func skipQuoted(sql string, i int, q byte, backslash bool) int {
+// backslash is set, `\` escaping the next byte. It also reports whether the span was closed.
+func skipQuoted(sql string, i int, q byte, backslash bool) (int, bool) {
 	n := len(sql)
 	for j := i + 1; j < n; {
 		switch c := sql[j]; {
@@ -233,19 +242,19 @@ func skipQuoted(sql string, i int, q byte, backslash bool) int {
 		case c == q && j+1 < n && sql[j+1] == q:
 			j += 2
 		case c == q:
-			return j + 1
+			return j + 1, true
 		default:
 			j++
 		}
 	}
-	return n
+	return n, false
 }
 
-func skipBracket(sql string, i int) int {
+func skipBracket(sql string, i int) (int, bool) {
 	if end := strings.IndexByte(sql[i:], ']'); end >= 0 {
-		return i + end + 1
+		return i + end + 1, true
 	}
-	return len(sql)
+	return len(sql), false
 }
 
 func skipLine(sql string, i int) int {
@@ -255,7 +264,7 @@ func skipLine(sql string, i int) int {
 	return len(sql)
 }
 
-func skipBlock(sql string, i int, nested bool) int {
+func skipBlock(sql string, i int, nested bool) (int, bool) {
 	depth := 1
 	for j := i + 2; j < len(sql); {
 		switch {
@@ -263,7 +272,7 @@ func skipBlock(sql string, i int, nested bool) int {
 			depth--
 			j += 2
 			if depth == 0 {
-				return j
+				return j, true
 			}
 		case nested && strings.HasPrefix(sql[j:], "/*"):
 			depth++
@@ -272,12 +281,12 @@ func skipBlock(sql string, i int, nested bool) int {
 			j++
 		}
 	}
-	return len(sql)
+	return len(sql), false
 }
 
 // skipDollar skips a Postgres dollar-quoted span opened at i; ok is false when sql[i] is not
 // the start of one (`$1` is a parameter).
-func skipDollar(sql string, i int) (int, bool) {
+func skipDollar(sql string, i int) (end int, closed, ok bool) {
 	j := i + 1
 	for ; j < len(sql); j++ {
 		c := sql[j]
@@ -287,11 +296,11 @@ func skipDollar(sql string, i int) (int, bool) {
 		}
 	}
 	if j >= len(sql) || sql[j] != '$' {
-		return 0, false
+		return 0, false, false
 	}
 	delim := sql[i : j+1]
-	if end := strings.Index(sql[j+1:], delim); end >= 0 {
-		return j + 1 + end + len(delim), true
+	if n := strings.Index(sql[j+1:], delim); n >= 0 {
+		return j + 1 + n + len(delim), true, true
 	}
-	return len(sql), true
+	return len(sql), false, true
 }

@@ -86,8 +86,11 @@ func (m Model) onPickerMsg(msg tea.Msg) (Model, tea.Cmd) {
 
 // onConfirm handles the answer of the delete confirmation.
 func (m Model) onConfirm(msg tea.Msg) (Model, tea.Cmd) {
-	if m.confirming == confirmHistory {
+	switch m.confirming {
+	case confirmHistory:
 		return m.onHistoryConfirm(msg)
+	case confirmOverwrite:
+		return m.onOverwriteConfirm(msg)
 	}
 	m.overlay = overlayNone
 	name := m.deleting
@@ -98,16 +101,21 @@ func (m Model) onConfirm(msg tea.Msg) (Model, tea.Cmd) {
 	return m, deleteCmd(m.opts.Store, m.opts.Resolver.Secrets, name)
 }
 
-// confirmFooter shows the first key of each confirm binding, so "n/esc" reads "n".
-func confirmFooter(bs []keymap.Binding) []key.Binding {
+// confirmFooter shows the first key of each confirm binding, so "n/esc" reads "n"; the yes of the
+// overwrite question reads "overwrite".
+func confirmFooter(kind confirmKind, bs []keymap.Binding) []key.Binding {
 	out := make([]key.Binding, 0, len(bs))
 	for _, b := range bs {
 		if !b.Footer {
 			continue
 		}
 		h := b.Help()
+		desc := h.Desc
+		if kind == confirmOverwrite && b.Action == "yes" {
+			desc = "overwrite"
+		}
 		first := b.Keys()[0]
-		out = append(out, key.NewBinding(key.WithKeys(b.Keys()...), key.WithHelp(keymap.DisplayKey(first), h.Desc)))
+		out = append(out, key.NewBinding(key.WithKeys(b.Keys()...), key.WithHelp(keymap.DisplayKey(first), desc)))
 	}
 	return out
 }

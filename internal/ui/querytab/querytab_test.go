@@ -1,6 +1,7 @@
 package querytab
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -123,6 +124,31 @@ func TestToggleMaximize(t *testing.T) {
 	}
 }
 
+func TestStartModeAndDatabase(t *testing.T) {
+	t.Parallel()
+	reg := &editor.Register{}
+	for _, tc := range []struct {
+		cfg  Config
+		want editor.Mode
+	}{
+		{Config{}, editor.ModePlain},
+		{Config{StartNormal: true}, editor.ModePlain},
+		{Config{Vim: true, Register: reg}, editor.ModeInsert},
+		{Config{Vim: true, StartNormal: true, Text: "ab", Cursor: editor.Pos{Col: 2}, Database: "other"}, editor.ModeNormal},
+	} {
+		m := newTab(t, tc.cfg)
+		if got := m.Editor().Mode(); got != tc.want {
+			t.Errorf("%+v: mode %v, want %v", tc.cfg, got, tc.want)
+		}
+		if m.Database() != tc.cfg.Database {
+			t.Errorf("database %q", m.Database())
+		}
+		if tc.want == editor.ModeNormal && m.Editor().Cursor() != (editor.Pos{Col: 1}) {
+			t.Errorf("cursor %v, want on the last character", m.Editor().Cursor())
+		}
+	}
+}
+
 func TestRestoredContent(t *testing.T) {
 	t.Parallel()
 	m := newTab(t, Config{Text: "SELECT 1", Cursor: editor.Pos{Line: 0, Col: 3}})
@@ -137,6 +163,19 @@ func TestRestoredContent(t *testing.T) {
 		t.Fatal("WithEditor did not replace the editor")
 	}
 	m.Close()
+}
+
+func TestWithFileNamesTheTab(t *testing.T) {
+	t.Parallel()
+	m := newTab(t, Config{Title: "query 1"})
+	if m.File() != "" || m.Title() != "query 1" {
+		t.Fatalf("new tab: file %q title %q", m.File(), m.Title())
+	}
+	path := filepath.Join(t.TempDir(), "report.sql")
+	f := m.WithFile(path)
+	if f.File() != path || f.Title() != "report.sql" || m.File() != "" {
+		t.Errorf("file %q title %q, the old tab has %q", f.File(), f.Title(), m.File())
+	}
 }
 
 func TestDialectName(t *testing.T) {

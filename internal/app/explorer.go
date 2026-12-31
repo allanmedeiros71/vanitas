@@ -9,6 +9,7 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/conn"
 	"github.com/allanmedeiros71/vanitas/internal/db"
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
+	"github.com/allanmedeiros71/vanitas/internal/ui/completion"
 	"github.com/allanmedeiros71/vanitas/internal/ui/explorer"
 )
 
@@ -33,6 +34,11 @@ func (m Model) startExplorer(c db.Conn, info db.ServerInfo, t conn.Target) (Mode
 		Registry:  m.registry(),
 		Gen:       m.explorerGen,
 	})
+	m.completion = completionState{src: completion.NewSource(completion.Config{
+		Ctx:   m.explorer.Context(),
+		Intro: c.Introspector(),
+		Gen:   m.explorerGen,
+	})}
 	return m, m.explorer.Init()
 }
 
@@ -40,6 +46,7 @@ func (m Model) startExplorer(c db.Conn, info db.ServerInfo, t conn.Target) (Mode
 func (m Model) resetExplorer() Model {
 	m.explorer.Close()
 	m.explorer = explorer.Model{}
+	m.completion = completionState{}
 	m.explorerGen++
 	return m
 }
@@ -55,12 +62,15 @@ func (m Model) onExplorerMsg(msg tea.Msg) (Model, tea.Cmd) {
 		gen = msg.Gen
 	case explorer.TickMsg:
 		gen = msg.Gen
+	case completion.LoadedMsg:
+		gen = msg.Gen
 	default:
 		return m, nil
 	}
 	if m.session.conn == nil || gen != m.explorerGen {
 		return m, nil
 	}
+	m.routeCompletion(msg)
 	var cmd tea.Cmd
 	m.explorer, cmd = m.explorer.Update(msg)
 	if l, ok := msg.(explorer.LoadedMsg); ok && l.Err != nil {

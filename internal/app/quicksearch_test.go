@@ -65,8 +65,8 @@ func TestSelectQuotesWhatNeedsItAndRunsOnce(t *testing.T) {
 		if s.database != tc.wantDB {
 			t.Errorf("%v: session database %q, want %q", tc.path, s.database, tc.wantDB)
 		}
-		if line, col, _ := m.EditorCursor(); line != 1 || col != len([]rune(tc.want))+1 {
-			t.Errorf("%v: cursor %d:%d is not at the end", tc.path, line, col)
+		if line, col, _ := m.EditorCursor(); line != 1 || col != len([]rune(tc.want)) {
+			t.Errorf("%v: cursor %d:%d is not on the last character", tc.path, line, col)
 		}
 	}
 }

@@ -30,6 +30,10 @@ const (
 	actClose          = "close"
 	actScrollUp       = "scroll_up"
 	actScrollDown     = "scroll_down"
+	actFormat         = "format"
+	actExternalEditor = "external_editor"
+	actOpenFile       = "open_file"
+	actSaveFile       = "save_file"
 )
 
 type handler func(Model) (Model, tea.Cmd)
@@ -66,6 +70,10 @@ var leaderHandlers = map[string]handler{
 	actHistory:          queryHandler(actHistory),
 	actQuickSearch:      queryHandler(actQuickSearch),
 	actMaximize:         queryHandler(actMaximize),
+	actFormat:           queryHandler(actFormat),
+	actExternalEditor:   queryHandler(actExternalEditor),
+	actOpenFile:         queryHandler(actOpenFile),
+	actSaveFile:         queryHandler(actSaveFile),
 }
 
 func (m Model) registry() *keymap.Registry {
@@ -81,7 +89,7 @@ func (m Model) focusScope() keymap.Scope {
 		if _, _, ok := m.activeQuery(); ok {
 			return keymap.ScopeEditorInsert
 		}
-		return keymap.ScopeEditorNormal
+		return "" // the placeholder editor has no keys of its own
 	case panelResults:
 		return keymap.ScopeGrid
 	}

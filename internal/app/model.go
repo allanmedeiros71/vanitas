@@ -15,6 +15,7 @@ import (
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
 	"github.com/allanmedeiros71/vanitas/internal/ui/confirm"
 	"github.com/allanmedeiros71/vanitas/internal/ui/connpicker"
+	"github.com/allanmedeiros71/vanitas/internal/ui/editor"
 	"github.com/allanmedeiros71/vanitas/internal/ui/explorer"
 	"github.com/allanmedeiros71/vanitas/internal/ui/help"
 	"github.com/allanmedeiros71/vanitas/internal/ui/palette"
@@ -38,6 +39,8 @@ type Options struct {
 	Start Start
 	// Clipboard copies the grid's text; the zero value uses OSC 52 only.
 	Clipboard clipboard.Copier
+	// ExternalEditor is the resolved command of leader E; unlike the setting it is never saved.
+	ExternalEditor string
 }
 
 // copiedMsg reports a finished copy; what names the copied thing for the status line.
@@ -99,6 +102,7 @@ type Model struct {
 	formOpen       bool // the connection form replaces the picker
 	explorer       explorer.Model
 	explorerGen    int // generation of the current explorer; messages of another are ignored
+	completion     completionState
 	tabs           []workTab
 	driver         string // the driver name of the open connection
 	modal          modal  // the open modal overlay, when overlay is overlayModal
@@ -108,11 +112,16 @@ type Model struct {
 	state          *stateHolder // state.db, shared by the copies of the model
 	stateKey       string       // the open connection's key in state.db, "" without one
 	persistGen     int          // generation of the pending debounced save
+	fileBusy       int          // file commands started whose result has not come back
+	pendingSave    *pendingSave // the save the overwrite question is about
+	externalOpen   bool         // the external editor was asked for and has not come back
+	// register is what y and d keep for p: one for the session, shared by the tabs, in memory only
+	register *editor.Register
 }
 
 // New builds the root model from loaded options.
 func New(opts Options) Model {
-	m := Model{opts: opts, st: theme.NewStyles(opts.Theme, opts.NoColor), state: &stateHolder{path: opts.Paths.State}}
+	m := Model{opts: opts, st: theme.NewStyles(opts.Theme, opts.NoColor), state: &stateHolder{path: opts.Paths.State}, register: &editor.Register{}}
 	switch {
 	case len(opts.Warnings) > 0:
 		m.status = strings.Join(opts.Warnings, " · ")
@@ -239,7 +248,7 @@ func (m Model) footer() string {
 	case m.overlay == overlayModal:
 		scopes = []keymap.Scope{m.modal.Scope()}
 	case m.overlay == overlayConfirm:
-		return help.RenderFooter(confirmFooter(reg.Bindings(keymap.ScopeConfirm)), m.width, m.st)
+		return help.RenderFooter(confirmFooter(m.confirming, reg.Bindings(keymap.ScopeConfirm)), m.width, m.st)
 	case m.formOpen:
 		scopes = []keymap.Scope{keymap.ScopeConnForm}
 	case m.pickerOpen:
