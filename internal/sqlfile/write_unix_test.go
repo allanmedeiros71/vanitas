@@ -77,11 +77,11 @@ func TestWriteWithoutOverwriteRefuses(t *testing.T) {
 func TestWriteThroughSymlinks(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	real := filepath.Join(dir, "real.sql")
+	target := filepath.Join(dir, "target.sql")
 	l1, l2 := filepath.Join(dir, "l1.sql"), filepath.Join(dir, "l2.sql")
 	for _, f := range []func() error{
-		func() error { return os.WriteFile(real, []byte("old"), 0o600) },
-		func() error { return os.Symlink("real.sql", l1) },
+		func() error { return os.WriteFile(target, []byte("old"), 0o600) },
+		func() error { return os.Symlink("target.sql", l1) },
 		func() error { return os.Symlink("l1.sql", l2) },
 	} {
 		if err := f(); err != nil {
@@ -95,7 +95,7 @@ func TestWriteThroughSymlinks(t *testing.T) {
 		if info, err := os.Lstat(l); err != nil || info.Mode()&os.ModeSymlink == 0 {
 			t.Errorf("%s is no longer a symlink: %v", l, err)
 		}
-		if got := readString(t, real); got != "via "+filepath.Base(l) {
+		if got := readString(t, target); got != "via "+filepath.Base(l) {
 			t.Errorf("target %q", got)
 		}
 	}

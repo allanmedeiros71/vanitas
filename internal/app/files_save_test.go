@@ -142,6 +142,30 @@ func TestSaveRefusesAFileOpenInAnotherTab(t *testing.T) {
 	}
 }
 
+func TestSaveSameFileNeedsBothToExist(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a := sqlFile(t, dir, "a.sql", "x")
+	b := sqlFile(t, dir, "b.sql", "x")
+	gone := filepath.Join(dir, "gone.sql")
+	for _, tc := range []struct {
+		x, y string
+		want bool
+	}{{a, a, true}, {a, b, false}, {gone, a, false}, {a, gone, false}, {gone, gone, true}} {
+		if got := sameFile(tc.x, tc.y); got != tc.want {
+			t.Errorf("sameFile(%s, %s) = %v", filepath.Base(tc.x), filepath.Base(tc.y), got)
+		}
+	}
+}
+
+func TestSaveWithoutAQueryTabStartsNothing(t *testing.T) {
+	t.Parallel()
+	m, cmd := filesModel(t, "save-notab").startSaveFile("a.sql")
+	if cmd != nil || m.FileBusy() {
+		t.Error("a save started")
+	}
+}
+
 func TestSaveTextTypedMeanwhileStaysOutOfTheFile(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "new.sql")

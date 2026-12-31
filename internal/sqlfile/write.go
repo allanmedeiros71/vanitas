@@ -74,28 +74,28 @@ func replace(ctx context.Context, path, target, text string, mode fs.FileMode, o
 	}
 	defer func() {
 		if err != nil {
-			_ = tmp.Close() // already closed on most paths
 			_ = os.Remove(tmp.Name())
 		}
 	}()
-	if _, err = tmp.WriteString(text); err != nil {
-		return err
+	_, err = tmp.WriteString(text)
+	if err == nil {
+		err = tmp.Sync()
 	}
-	if err = tmp.Sync(); err != nil {
-		return err
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
 	}
-	if err = tmp.Close(); err != nil {
-		return err
+	if err == nil {
+		err = os.Chmod(tmp.Name(), mode) // #nosec G302 -- the mode of the file it replaces
 	}
-	if err = os.Chmod(tmp.Name(), mode); err != nil { // #nosec G302 -- the mode of the file it replaces
-		return err
-	}
-	if err = ctx.Err(); err != nil {
-		return err
+	if err == nil {
+		err = ctx.Err()
 	}
 	// something may have been created since the first look
-	if _, statErr := os.Lstat(path); !overwrite && statErr == nil {
-		return ErrExists
+	if _, statErr := os.Lstat(path); err == nil && !overwrite && statErr == nil {
+		err = ErrExists
 	}
-	return os.Rename(tmp.Name(), target)
+	if err == nil {
+		err = os.Rename(tmp.Name(), target)
+	}
+	return err
 }
