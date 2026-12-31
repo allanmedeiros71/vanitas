@@ -185,6 +185,8 @@ func (m Model) queryAction(id string) (Model, tea.Cmd) {
 		return m.formatSQL(), nil
 	case actOpenFile:
 		return m.openFilePrompt(), nil
+	case actSaveFile:
+		return m.saveFilePrompt(), nil
 	case actExternalEditor:
 		return m.startExternalEditor()
 	case actCancelQuery:
@@ -398,10 +400,17 @@ func (m Model) onToolMsg(msg tea.Msg) (Model, tea.Cmd, bool) {
 	case fileprompt.CancelledMsg:
 		return m.closeModal(), nil, true
 	case fileprompt.SubmittedMsg:
+		if fp, ok := m.modal.(filePromptModal); ok && fp.save {
+			m, cmd := m.closeModal().startSaveFile(msg.Path)
+			return m, cmd, true
+		}
 		m, cmd := m.closeModal().startOpenFile(msg.Path)
 		return m, cmd, true
 	case fileOpenedMsg:
 		m, cmd := m.onFileOpened(msg)
+		return m, cmd, true
+	case fileSavedMsg:
+		m, cmd := m.onFileSaved(msg)
 		return m, cmd, true
 	case ExternalEditorMsg:
 		return m, tea.ExecProcess(msg.Cmd, msg.Done), true

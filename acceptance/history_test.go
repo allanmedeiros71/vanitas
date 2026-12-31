@@ -189,7 +189,6 @@ func TestHistoryFeature(t *testing.T) {
 		sc.Step(`^the history shows `+text+`$`, func(s string) error { return w.historyContains(s, true) })
 		sc.Step(`^the history does not show `+text+`$`, func(s string) error { return w.historyContains(s, false) })
 		sc.Step(`^the modal is closed$`, w.modalClosed)
-		sc.Step(`^the confirm dialog asks `+text+`$`, w.shows)
 		sc.Step(`^I confirm$`, w.confirmYes)
 		sc.Step(`^the exit code is (\d+)$`, func(want int) error { return w.cli.exitCode(want) })
 		sc.Step(`^the error output contains `+text+`$`, func(s string) error {

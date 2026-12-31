@@ -26,6 +26,7 @@ type confirmKind int
 const (
 	confirmConnection confirmKind = iota // delete a saved connection (the picker)
 	confirmHistory                       // delete the whole history of the open connection
+	confirmOverwrite                     // write over a file that is not the tab's own
 )
 
 // pendingRun is a statement waiting to be written to the history of key.
