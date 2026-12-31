@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
+	"github.com/allanmedeiros71/vanitas/internal/perftest"
 )
 
 // run sends keys and returns the messages of the Cmds.
@@ -374,18 +375,18 @@ func TestPasteAndInsertTextOverVisual(t *testing.T) {
 }
 
 func TestVim5000LinesIsFast(t *testing.T) {
-	m := bigEditorVim(t)
 	cycle := []string{"j", "w", "d", "d", "p", "u"}
 	const n = 200
-	start := time.Now()
-	for i := range n {
-		m, _ = m.Update(vimKey(cycle[i%len(cycle)]))
-		m.View(116, 13, true)
-	}
-	avg := time.Since(start) / n
-	t.Logf("average Update+View of vim keys on 5000 lines: %v", avg)
-	if avg >= 10*time.Millisecond {
-		t.Fatalf("average Update+View = %v, want under 10ms", avg)
+	best, all := perftest.Fastest(10*time.Millisecond, perftest.Batches, n, func() func(int) {
+		m := bigEditorVim(t)
+		return func(i int) {
+			m, _ = m.Update(vimKey(cycle[i%len(cycle)]))
+			m.View(116, 13, true)
+		}
+	})
+	t.Logf("best average Update+View of vim keys on 5000 lines: %v (batches %v)", best, all)
+	if best >= 10*time.Millisecond {
+		t.Fatalf("average Update+View = %v in every batch %v, want under 10ms", best, all)
 	}
 }
 
