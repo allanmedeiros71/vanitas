@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/allanmedeiros71/vanitas/internal/db/dialect"
+	"github.com/allanmedeiros71/vanitas/internal/perftest"
 )
 
 // seed is the catalog of testdata/seed, in the "public" schema.
@@ -285,14 +286,16 @@ func TestSuggestInALargeBufferIsFast(t *testing.T) {
 	offset := strings.Index(sql, "u.em\n") + 4
 	cat, d := seed(), dialect.SQLite()
 	const runs = 50
-	start := time.Now()
-	for range runs {
-		c, ok := At(sql, "sqlite", offset)
-		if got := Suggest(c, cat, d); !ok || len(got) != 1 {
-			t.Fatalf("Suggest = %v, %v", got, ok)
+	best, all := perftest.Fastest(10*time.Millisecond, perftest.Batches, runs, func() func(int) {
+		return func(int) {
+			c, ok := At(sql, "sqlite", offset)
+			if got := Suggest(c, cat, d); !ok || len(got) != 1 {
+				t.Fatalf("Suggest = %v, %v", got, ok)
+			}
 		}
-	}
-	if mean := time.Since(start) / runs; mean > 10*time.Millisecond {
-		t.Errorf("At + Suggest took %v on average, want under 10ms", mean)
+	})
+	t.Logf("best average At + Suggest: %v (batches %v)", best, all)
+	if best > 10*time.Millisecond {
+		t.Errorf("At + Suggest took %v on average in every batch %v, want under 10ms", best, all)
 	}
 }

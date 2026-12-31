@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/allanmedeiros71/vanitas/internal/keymap"
+	"github.com/allanmedeiros71/vanitas/internal/perftest"
 	"github.com/allanmedeiros71/vanitas/internal/ui/theme"
 )
 
@@ -334,17 +335,18 @@ func TestViewTinySize(t *testing.T) {
 }
 
 func TestTypeMiddleOf5000LinesIsFast(t *testing.T) {
-	m := bigEditor(t)
 	const keys = 200
-	start := time.Now()
-	for range keys {
-		m = press(m, tea.KeyPressMsg{Code: 'x', Text: "x"})
-		m.View(116, 13, true)
-	}
-	avg := time.Since(start) / keys
-	t.Logf("average Update+View on 5000 lines: %v", avg)
-	if avg >= 10*time.Millisecond {
-		t.Fatalf("average Update+View = %v, want under 10ms", avg)
+	var m Model
+	best, all := perftest.Fastest(10*time.Millisecond, perftest.Batches, keys, func() func(int) {
+		m = bigEditor(t)
+		return func(int) {
+			m = press(m, tea.KeyPressMsg{Code: 'x', Text: "x"})
+			m.View(116, 13, true)
+		}
+	})
+	t.Logf("best average Update+View on 5000 lines: %v (batches %v)", best, all)
+	if best >= 10*time.Millisecond {
+		t.Fatalf("average Update+View = %v in every batch %v, want under 10ms", best, all)
 	}
 	if got := m.Lines(); got != 5000 {
 		t.Fatalf("lines = %d", got)

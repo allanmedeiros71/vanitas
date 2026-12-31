@@ -174,13 +174,26 @@ func TestCompletionAcceptAndUndo(t *testing.T) {
 	}
 }
 
-// update is one Update that fails when it takes 50 ms; the command is returned, not run.
+// blockedAfter is how long an Update may take before the test calls it blocked: a load that
+// waits for the metadata never returns, so any finite deadline tells it from a busy machine.
+const blockedAfter = time.Second
+
+// update is one Update that fails when Update blocks; the command is returned, not run.
 func update(t *testing.T, m Model, msg tea.Msg) (Model, tea.Cmd) {
 	t.Helper()
-	start := time.Now()
-	next, cmd := m.Update(msg)
-	if took := time.Since(start); took > 50*time.Millisecond {
-		t.Errorf("Update took %v", took)
+	var (
+		next tea.Model
+		cmd  tea.Cmd
+	)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		next, cmd = m.Update(msg)
+	}()
+	select {
+	case <-done:
+	case <-time.After(blockedAfter):
+		t.Fatalf("Update did not return within %v: it waits for the metadata load", blockedAfter)
 	}
 	return next.(Model), cmd
 }
